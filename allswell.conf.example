@@ -1,0 +1,58 @@
+# Settings of allswell, /etc/allswell.conf. Every line is optional: what is not here allswell finds by itself.
+# After a change: sudo systemctl restart allswell
+# A comment starts with # at the start of a line or after a space. The channels of the alerts are in
+# /etc/allswell-alerts.conf, because this file is readable by everybody.
+
+[allswell]
+# the name in the messages and on the page (default: the host name)
+#name = attic
+# language of the messages: en or uk (default: en). The page has 12 languages of its own
+#language = en
+# systemd services that must be running, without .service (default: none)
+#services = ssh nginx
+# mount points: free space, and an alert when one is not mounted. By default / and the drives mounted
+# when allswell starts; name a drive here to be told that it was missing at the start too
+#mounts = / /mnt/usb
+# network interface of the chart (default: the one with the default route)
+#interface = eth0
+# system disk and second disk of the charts, as in /proc/diskstats (default: the disk of / and the next one)
+#disk = mmcblk0
+#usb = sda
+
+[alerts]
+# CPU temperature from this, °C
+#temp = 80
+# available RAM below this, MB
+#ram = 100
+# a disk filled from this, %
+#disk = 90
+
+# Checks: a section per check, "kind name". They run every 5 minutes, every minute while one fails.
+#
+# [file NAME]   the file must have changed within max_age (90m, 30h, 8d): a backup job that touches a file
+#               when it ends well is watched this way. If the first line is a number, the page shows it, and
+#               min and max set its limits (unit: optional, for show). So a script that writes a number into
+#               /var/lib/allswell-checks/ adds a value of its own; allswell cannot see files under /home, /root or
+#               /tmp. Alert at the first failure.
+# [dns NAME]    server must give an address for the name in ask within 3 s. Alert at the second failure in a row.
+# [http NAME]   url must answer with status 200-399 within 5 s; host is the Host header. Alert at the second
+#               failure in a row.
+
+#[file backup]
+#path = /var/lib/allswell-checks/backup
+#max_age = 30h
+
+#[file boiler]
+#path = /var/lib/allswell-checks/boiler
+#max_age = 90m
+#min = 5
+#max = 60
+#unit = °C
+
+#[dns router]
+#server = 192.168.1.1
+#ask = example.com
+
+#[http website]
+#url = http://127.0.0.1/
+#host = example.com

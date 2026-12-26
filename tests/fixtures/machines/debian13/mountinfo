@@ -1,0 +1,34 @@
+260 63 254:1 / / ro,nosuid,relatime shared:216 master:1 - ext4 /dev/vda1 rw,discard,errors=remount-ro
+261 260 0:6 / /dev rw,nosuid,relatime shared:248 master:2 - devtmpfs udev rw,size=455760k,nr_inodes=113940,mode=755,inode64
+262 261 0:26 / /dev/pts rw,nosuid,noexec,relatime shared:249 master:3 - devpts devpts rw,gid=5,mode=600,ptmxmode=000
+263 261 0:28 / /dev/shm rw,nosuid,nodev shared:250 master:4 - tmpfs tmpfs rw,inode64
+264 261 0:23 / /dev/mqueue rw,nosuid,nodev,noexec,relatime shared:251 master:14 - mqueue mqueue rw
+265 261 0:34 / /dev/hugepages rw,nosuid,nodev,relatime shared:252 master:15 - hugetlbfs hugetlbfs rw,pagesize=2M
+266 260 0:27 / /run ro,nosuid,nodev,noexec,relatime shared:253 master:5 - tmpfs tmpfs rw,size=99684k,mode=755,inode64
+267 266 0:36 / /run/lock ro,nosuid,nodev,noexec,relatime shared:254 master:19 - tmpfs tmpfs rw,size=5120k,inode64
+317 260 0:24 / /sys rw,nosuid,nodev,noexec,relatime shared:259 master:6 - sysfs sysfs rw
+318 317 0:7 / /sys/kernel/security rw,nosuid,nodev,noexec,relatime shared:260 master:7 - securityfs securityfs rw
+319 317 0:29 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:261 master:8 - cgroup2 cgroup2 rw,nsdelegate,memory_recursiveprot
+320 317 0:30 / /sys/fs/pstore rw,nosuid,nodev,noexec,relatime shared:262 master:9 - pstore pstore rw
+321 317 0:31 / /sys/firmware/efi/efivars rw,nosuid,nodev,noexec,relatime shared:263 master:10 - efivarfs efivarfs rw
+322 317 0:32 / /sys/fs/bpf rw,nosuid,nodev,noexec,relatime shared:264 master:11 - bpf bpf rw,mode=700
+323 317 0:8 / /sys/kernel/debug rw,nosuid,nodev,noexec,relatime shared:265 master:16 - debugfs debugfs rw
+325 317 0:13 / /sys/kernel/tracing rw,nosuid,nodev,noexec,relatime shared:266 master:17 - tracefs tracefs rw
+337 317 0:40 / /sys/fs/fuse/connections rw,nosuid,nodev,noexec,relatime shared:267 master:23 - fusectl fusectl rw
+338 317 0:38 / /sys/kernel/config rw,nosuid,nodev,noexec,relatime shared:268 master:21 - configfs configfs rw
+339 260 0:25 / /proc rw,nosuid,nodev,noexec,relatime shared:269 master:12 - proc proc rw
+340 339 0:33 / /proc/sys/fs/binfmt_misc rw,nosuid,relatime shared:270 master:13 - autofs systemd-1 rw,fd=41,pgrp=1,timeout=0,minproto=5,maxproto=5,direct,pipe_ino=1405
+341 340 0:51 / /proc/sys/fs/binfmt_misc rw,nosuid,nodev,noexec,relatime shared:271 master:143 - binfmt_misc binfmt_misc rw
+342 260 0:35 / /tmp rw,nosuid,nodev shared:272 master:18 - tmpfs tmpfs rw,size=498412k,nr_inodes=1048576,inode64
+343 260 254:15 / /boot/efi ro,nosuid,relatime shared:274 master:115 - vfat /dev/vda15 rw,fmask=0077,dmask=0077,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro
+344 260 254:16 / /mnt/lima-cidata ro,nosuid,relatime shared:275 master:44 - iso9660 /dev/vdb ro,nojoliet,overriderockperm,check=s,map=n,blocksize=2048,uid=0,dmode=700,fmode=700,iocharset=utf8
+345 260 0:27 /systemd/inaccessible/dir /home ro,nosuid,nodev,noexec,relatime shared:276 master:5 - tmpfs tmpfs rw,size=99684k,mode=755,inode64
+346 260 0:27 /systemd/inaccessible/dir /root ro,nosuid,nodev,noexec,relatime shared:277 master:5 - tmpfs tmpfs rw,size=99684k,mode=755,inode64
+310 266 0:57 / /run/credentials ro,nosuid,nodev,noexec shared:255 - tmpfs tmpfs rw,size=4096k,nr_inodes=1024,mode=755,inode64
+311 310 0:56 / /run/credentials/allswell.service ro,nosuid,nodev,noexec,relatime,nosymfollow shared:256 master:201 - tmpfs tmpfs rw,size=1024k,nr_inodes=1024,mode=700,inode64,noswap
+312 266 0:27 /systemd/propagate/allswell.service /run/systemd/incoming ro,nosuid,nodev,noexec,relatime master:5 - tmpfs tmpfs rw,size=99684k,mode=755,inode64
+313 266 0:27 /systemd/inaccessible/dir /run/user ro,nosuid,nodev,noexec,relatime shared:258 master:5 - tmpfs tmpfs rw,size=99684k,mode=755,inode64
+314 342 0:35 /systemd-private-d72962a9b26e4edaa50bfbba68936040-allswell.service-aluOVo/tmp /tmp rw,nosuid,nodev shared:273 master:18 - tmpfs tmpfs rw,size=498412k,nr_inodes=1048576,inode64
+315 260 0:58 / /var/lib/private ro,nosuid,nodev,noexec shared:278 - tmpfs tmpfs rw,size=4096k,nr_inodes=1024,mode=755,inode64
+347 315 254:1 /var/lib/private/allswell /var/lib/private/allswell rw,nosuid,nodev,noexec,relatime,idmapped shared:279 master:1 - ext4 /dev/vda1 rw,discard,errors=remount-ro
+316 260 254:1 /var/tmp/systemd-private-d72962a9b26e4edaa50bfbba68936040-allswell.service-POP6Yp/tmp /var/tmp rw,nosuid,relatime shared:280 master:1 - ext4 /dev/vda1 rw,discard,errors=remount-ro

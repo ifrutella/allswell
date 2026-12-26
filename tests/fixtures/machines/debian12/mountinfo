@@ -1,0 +1,33 @@
+420 314 254:1 / / ro,nosuid,relatime shared:175 master:1 - ext4 /dev/vda1 rw,discard,errors=remount-ro
+421 420 0:5 / /dev rw,nosuid,relatime shared:176 master:2 - devtmpfs udev rw,size=460172k,nr_inodes=115043,mode=755,inode64
+422 421 0:23 / /dev/pts rw,nosuid,noexec,relatime shared:177 master:3 - devpts devpts rw,gid=5,mode=620,ptmxmode=000
+423 421 0:25 / /dev/shm rw,nosuid,nodev shared:178 master:4 - tmpfs tmpfs rw,inode64
+424 421 0:32 / /dev/hugepages rw,nosuid,relatime shared:179 master:15 - hugetlbfs hugetlbfs rw,pagesize=2M
+425 421 0:20 / /dev/mqueue rw,nosuid,nodev,noexec,relatime shared:180 master:16 - mqueue mqueue rw
+426 420 0:24 / /run ro,nosuid,nodev,noexec,relatime shared:181 master:5 - tmpfs tmpfs rw,size=100420k,mode=755,inode64
+427 426 0:26 / /run/lock ro,nosuid,nodev,noexec,relatime shared:182 master:6 - tmpfs tmpfs rw,size=5120k,inode64
+434 420 0:21 / /sys rw,nosuid,nodev,noexec,relatime shared:187 master:7 - sysfs sysfs rw
+435 434 0:6 / /sys/kernel/security rw,nosuid,nodev,noexec,relatime shared:197 master:8 - securityfs securityfs rw
+436 434 0:27 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:226 master:9 - cgroup2 cgroup2 rw,nsdelegate,memory_recursiveprot
+437 434 0:28 / /sys/fs/pstore rw,nosuid,nodev,noexec,relatime shared:227 master:10 - pstore pstore rw
+438 434 0:29 / /sys/firmware/efi/efivars rw,nosuid,nodev,noexec,relatime shared:228 master:11 - efivarfs efivarfs rw
+439 434 0:30 / /sys/fs/bpf rw,nosuid,nodev,noexec,relatime shared:229 master:12 - bpf bpf rw,mode=700
+440 434 0:11 / /sys/kernel/tracing rw,nosuid,nodev,noexec,relatime shared:230 master:17 - tracefs tracefs rw
+441 434 0:7 / /sys/kernel/debug rw,nosuid,nodev,noexec,relatime shared:231 master:18 - debugfs debugfs rw
+442 434 0:34 / /sys/fs/fuse/connections rw,nosuid,nodev,noexec,relatime shared:232 master:19 - fusectl fusectl rw
+443 434 0:35 / /sys/kernel/config rw,nosuid,nodev,noexec,relatime shared:233 master:20 - configfs configfs rw
+444 420 0:22 / /proc rw,nosuid,nodev,noexec,relatime shared:234 master:13 - proc proc rw
+445 444 0:31 / /proc/sys/fs/binfmt_misc rw,nosuid,relatime shared:235 master:14 - autofs systemd-1 rw,fd=30,pgrp=1,timeout=0,minproto=5,maxproto=5,direct,pipe_ino=625
+446 445 0:41 / /proc/sys/fs/binfmt_misc rw,nosuid,nodev,noexec,relatime shared:236 master:81 - binfmt_misc binfmt_misc rw
+447 420 254:15 / /boot/efi ro,nosuid,relatime shared:237 master:58 - vfat /dev/vda15 rw,fmask=0022,dmask=0022,codepage=437,iocharset=ascii,shortname=mixed,utf8,errors=remount-ro
+448 420 254:16 / /mnt/lima-cidata ro,nosuid,relatime shared:238 master:122 - iso9660 /dev/vdb ro,nojoliet,overriderockperm,check=s,map=n,blocksize=2048,uid=0,dmode=700,fmode=700,iocharset=utf8
+449 420 0:24 /systemd/inaccessible/dir /home ro,nosuid,nodev,noexec,relatime shared:239 master:5 - tmpfs tmpfs rw,size=100420k,mode=755,inode64
+450 420 0:24 /systemd/inaccessible/dir /root ro,nosuid,nodev,noexec,relatime shared:240 master:5 - tmpfs tmpfs rw,size=100420k,mode=755,inode64
+428 426 0:49 / /run/credentials ro,nosuid,nodev,noexec shared:183 - tmpfs tmpfs rw,size=4096k,nr_inodes=1024,mode=755,inode64
+429 428 0:48 / /run/credentials/allswell.service ro,nosuid,nodev,noexec,relatime shared:184 master:169 - ramfs ramfs rw,mode=700
+430 426 0:24 /systemd/propagate/allswell.service /run/systemd/incoming ro,nosuid,nodev,noexec,relatime master:5 - tmpfs tmpfs rw,size=100420k,mode=755,inode64
+431 426 0:24 /systemd/inaccessible/dir /run/user ro,nosuid,nodev,noexec,relatime shared:186 master:5 - tmpfs tmpfs rw,size=100420k,mode=755,inode64
+432 420 254:1 /tmp/systemd-private-389b276b35dd4e989f4ff0c28852e1dd-allswell.service-j3lCtR/tmp /tmp rw,nosuid,relatime shared:241 master:1 - ext4 /dev/vda1 rw,discard,errors=remount-ro
+433 420 0:50 / /var/lib/private ro,nosuid,nodev,noexec shared:242 - tmpfs tmpfs rw,size=4096k,nr_inodes=1024,mode=755,inode64
+451 433 254:1 /var/lib/private/allswell /var/lib/private/allswell rw,nosuid,relatime shared:243 master:1 - ext4 /dev/vda1 rw,discard,errors=remount-ro
+452 420 254:1 /var/tmp/systemd-private-389b276b35dd4e989f4ff0c28852e1dd-allswell.service-kKNXnX/tmp /var/tmp rw,nosuid,relatime shared:244 master:1 - ext4 /dev/vda1 rw,discard,errors=remount-ro

@@ -1,0 +1,29 @@
+[Unit]
+Description=allswell, a light monitor of this machine (port 8090)
+After=network.target
+# Five starts in half an hour (it crashes or hangs again and again) make it failed
+StartLimitIntervalSec=30min
+StartLimitBurst=5
+
+[Service]
+Environment=PYTHONPATH=/usr/local/lib/allswell
+ExecStart=/usr/bin/python3 -m allswell --listen :8090 --state /var/lib/allswell
+DynamicUser=yes
+StateDirectory=allswell
+# On a Raspberry Pi vcgencmd get_throttled opens /dev/vcio_gencmd (root:video 660)
+SupplementaryGroups=video
+# The channels of the alerts with their tokens, readable by root only. The unit does not start without this file
+LoadCredential=alerts:/etc/allswell-alerts.conf
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+Restart=on-failure
+RestartSec=10
+# allswell reports every 10 s that its loop runs; after 2 min of silence it is killed and started again
+WatchdogSec=2min
+NotifyAccess=main
+
+[Install]
+WantedBy=multi-user.target

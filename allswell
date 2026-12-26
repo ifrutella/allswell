@@ -1,0 +1,1133 @@
+#!/usr/bin/python3
+"""allswell: a light monitor for a Raspberry Pi or another small Linux machine.
+
+One process, Python standard library only (no http.server or urllib: they would
+double its memory). Every 10 s it reads /proc and /sys; the history stays in RAM
+(10-s points for 1 h, 1-min averages for 24 h, 10-min averages for 30 days, with
+maxima of CPU and temperature) and is saved every hour and on SIGTERM. It serves
+one page and a JSON API, GET only and with no password: keep it inside the home
+network. Alerts go to Telegram, ntfy or a command of your own (curl gets tokens
+on its stdin, not on its command line).
+It finds the disks, the network interface and the sensors by itself; the settings
+file adds services, limits and checks. Checks of files, DNS servers and web
+addresses run in one background thread, because the main loop must never wait.
+
+    allswell [--config FILE] [--alerts FILE] [--listen [HOST]:PORT] [--state DIR] [--static DIR] [--dry-run-alerts]
+
+    allswell --check-config [--config FILE]     (one line about the first mistake, exit code 1)
+    allswell --test-alert                       (one message to every channel, then exit)
+
+--config is /etc/allswell.conf by default, and that one may be missing; --alerts (the
+channels and their tokens) is the systemd credential "alerts" or /etc/allswell-alerts.conf;
+--listen :8090 (the default) is every IPv4 and IPv6 address; --dry-run-alerts prints
+alerts to stdout instead of sending them.
+"""
+import array
+import bisect
+import configparser
+import gzip
+import json
+import os
+import queue
+import re
+import selectors
+import signal
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import threading
+import time
+import types
+import zlib
+
+# ---- Alerts: one message when a condition starts, one when it clears --------
+#      (the limits of temperature, RAM and disks are in the settings file)
+TEMP_FOR = 300         # CPU too hot for this many seconds
+RAM_FOR = 300          # too little RAM for this many seconds
+DISK_FOR = 60          # a disk too full, not mounted or unreadable for this many seconds
+SERVICE_CHECKS = 2     # a service not active in this many checks in a row (one a minute)
+CHECK_EVERY = 300      # seconds between two runs of a file, dns or http check,
+CHECK_AGAIN = 60       #   and while it fails or its alert is on
+CHECK_FAILS = {"file": 1, "dns": 2, "http": 2}      # failures in a row before the alert
+THROTTLED_NOW = 0xF    # get_throttled bits set now (under-voltage, frequency capped,
+                       #   throttled, soft temperature limit), checked once a minute; a bit
+                       #   that came and went in between is reported once per boot
+SAMPLE_FOR = 300       # no sample taken for this many seconds
+# -----------------------------------------------------------------------------
+
+SLICE = "/sys/fs/cgroup/system.slice"
+STEP = 10                                                 # seconds between samples
+TIERS = ((10, 3600), (60, 86400), (600, 30 * 86400))      # (step, span) of the history
+RANGES = {"1h": (0, 3600), "24h": (1, 86400), "7d": (2, 7 * 86400), "30d": (2, 30 * 86400)}
+# History fields with their decimals in the API (rates in kB/s, memory in MB);
+# the aggregated tiers add the maxima of MAXED as cpu_max and temp_max.
+FIELDS = {"cpu": 1, "load": 2, "temp": 1, "fan": 0, "mem": 0, "avail": 0, "swap": 0,
+          "sd": 1, "usb": 1, "rx": 1, "tx": 1}
+MAXED = ("cpu", "temp")
+EVENTS = 200                                              # events kept in the log
+CONFIG, ALERTS = "/etc/allswell.conf", "/etc/allswell-alerts.conf"
+THERMAL = "/sys/class/thermal/thermal_zone0/temp"
+FAN_HWMON = "/sys/devices/platform/cooling_fan/hwmon"
+NAN = float("nan")
+
+
+# ---- Messages: the same keys in every language -----------------------------------
+#      "<kind>" is sent when a condition starts, "<kind>_ok" when it clears; see message()
+
+TEXTS = {
+    "en": {
+        "units": ("d", "h", "min"),
+        "bits": ("undervoltage", "CPU frequency capped", "CPU throttled", "soft temperature limit"),
+        "time": "Time: {t}",
+        "test": "allswell will send its alerts here (test)",
+        "sample": "allswell has had no readings for {minutes} min, details in journalctl -u allswell",
+        "sample_ok": "allswell gets readings again after {length}",
+        "temp": "CPU temperature is {v:.0f} °C, at or above {limit} °C for {minutes} min",
+        "temp_ok": "CPU temperature is back to normal, {v:.0f} °C, after {length}",
+        "ram": "low memory: {v:.0f} MB available (limit {limit} MB) for {minutes} min",
+        "ram_ok": "enough memory again, {v:.0f} MB available, after {length}",
+        "mount": "disk {name} is not mounted or cannot be read",
+        "mount_ok": "disk {name} is available again after {length}",
+        "disk": "disk {name} is {v:.0f} % full (limit {limit} %)",
+        "disk_ok": "disk {name} has free space again, {v:.0f} % full, after {length}",
+        "service": "service {name} is not running",
+        "service_ok": "service {name} is running again after {length}",
+        "throttled": "{bits} (get_throttled={v:#x})",
+        "throttled_ok": "power and CPU frequency are back to normal after {length}",
+        "dip": "for a moment between checks: {bits} (get_throttled={v:#x})",
+        "file": "{name}: file {path} is missing or cannot be read",
+        "file_old": "{name} has not been updated for {age}, the limit is {max_age}",
+        "file_text": "{name}: “{v}” instead of a number",
+        "file_low": "{name}: {v}{unit}, below {min}",
+        "file_high": "{name}: {v}{unit}, above {max}",
+        "file_ok": "{name}: all good again after {length}",
+        "dns": "DNS {name} does not answer",
+        "dns_error": "DNS {name} answers with error {v}",
+        "dns_ok": "DNS {name} works again after {length}",
+        "http": "site {name} does not answer",
+        "http_error": "site {name} answers with error {v}",
+        "http_ok": "site {name} works again after {length}",
+    },
+    "uk": {
+        "units": ("д", "год", "хв"),
+        "bits": ("низька напруга живлення", "частоту процесора обмежено", "процесор пригальмовано",
+                 "м’яке обмеження за температурою"),
+        "time": "Час: {t}",
+        "test": "allswell надсилатиме тривоги сюди (перевірка)",
+        "sample": "allswell уже {minutes} хв не може зняти показники, подробиці в journalctl -u allswell",
+        "sample_ok": "allswell знову знімає показники, перерва {length}",
+        "temp": "температура процесора {v:.0f} °C, не нижче {limit} °C уже {minutes} хв",
+        "temp_ok": "температура процесора знову нормальна, {v:.0f} °C, перегрів тривав {length}",
+        "ram": "мало пам’яті, доступно {v:.0f} МБ (поріг {limit} МБ) уже {minutes} хв",
+        "ram_ok": "пам’яті знову досить, доступно {v:.0f} МБ, бракувало {length}",
+        "mount": "диск {name} не підключено або не читається",
+        "mount_ok": "диск {name} знову доступний, не було {length}",
+        "disk": "диск {name} заповнений на {v:.0f} % (поріг {limit} %)",
+        "disk_ok": "на диску {name} знову є місце, заповнений на {v:.0f} %, бракувало {length}",
+        "service": "служба {name} не працює",
+        "service_ok": "служба {name} знову працює, не працювала {length}",
+        "throttled": "{bits} (get_throttled={v:#x})",
+        "throttled_ok": "живлення і частота процесора знову в нормі, обмеження тривало {length}",
+        "dip": "між перевірками короткочасно було: {bits} (get_throttled={v:#x})",
+        "file": "{name}: файлу {path} немає або він не читається",
+        "file_old": "{name} не оновлювався {age}, межа {max_age}",
+        "file_text": "{name}: замість числа «{v}»",
+        "file_low": "{name}: {v}{unit}, нижче {min}",
+        "file_high": "{name}: {v}{unit}, вище {max}",
+        "file_ok": "{name}: знову все гаразд, збій тривав {length}",
+        "dns": "DNS {name} не відповідає",
+        "dns_error": "DNS {name} відповідає помилкою {v}",
+        "dns_ok": "DNS {name} знову працює, не працював {length}",
+        "http": "сайт {name} не відповідає",
+        "http_error": "сайт {name} відповідає помилкою {v}",
+        "http_ok": "сайт {name} знову працює, не працював {length}",
+    },
+}
+
+
+def span(s, units):
+    """Seconds as "12 min", "2 h 5 min", "3 d 4 h": the two largest units."""
+    h, m = divmod(max(1, round(s / 60)), 60)
+    d, h = divmod(h, 24)
+    return " ".join([f"{n} {unit}" for n, unit in zip((d, h, m), units) if n][:2])
+
+
+def message(conf, kind, name="", v=None, length=None, bits=None):
+    """The text about a condition with its value v (bits: those of get_throttled to name, if not all of v);
+    with length (seconds), the all-clear."""
+    words, key = TEXTS[conf.language], kind
+    c = next((c for c in conf.checks if (c["kind"], c["name"]) == (kind, name)), {})
+    args = {**c, "name": name, "v": v, "limit": conf.limits.get(kind),
+            "minutes": {"sample": SAMPLE_FOR, "temp": TEMP_FOR, "ram": RAM_FOR}.get(kind, 0) // 60}
+    if length is not None:
+        key, args["length"] = kind + "_ok", span(length, words["units"])
+    elif kind in ("throttled", "dip"):
+        args["bits"] = ", ".join(t for i, t in enumerate(words["bits"]) if (bits or v) >> i & 1)
+    elif kind in ("dns", "http") and v:
+        key += "_error"
+    elif kind == "file" and v is not None:
+        args["unit"] = " " + c["unit"] if "unit" in c else ""
+        if isinstance(v, dict):
+            key, args["age"], args["max_age"] = "file_old", *(span(s, words["units"]) for s in (v["age"], c["max_age"]))
+        else:
+            key = "file_text" if isinstance(v, str) else "file_low" if v < c.get("min", v) else "file_high"
+    return f"{conf.name}: " + words[key].format(**args)
+
+
+def log(msg):
+    print(msg, file=sys.stderr, flush=True)
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def compact(obj):
+    return json.dumps(obj, separators=(",", ":"))
+
+
+def reading(text, scale=1):
+    return None if text is None else int(text) / scale
+
+
+def rnd(field, v):
+    """A value as the API gives it: rounded to its field's decimals, NaN as None."""
+    if v is None or v != v:
+        return None
+    d = FIELDS[field.removesuffix("_max")]
+    return round(v, d) if d else round(v)
+
+
+# ---- Settings file -------------------------------------------------------------
+
+class ConfigError(Exception):
+    pass
+
+
+def number(lo=-1e15, hi=1e15):
+    def parse(text):
+        try:
+            v = float(text)
+        except ValueError:
+            v = None
+        if v is None or not lo <= v <= hi:              # also turns away nan
+            raise ValueError("must be a number" + (f" from {lo} to {hi}" if hi < 1e15 else ""))
+        return int(v) if v == int(v) else v
+    return parse
+
+
+def pattern(regex, hint):
+    def parse(text):
+        if not re.fullmatch(regex, text):
+            raise ValueError("must be " + hint)
+        return text
+    return parse
+
+
+def several(parse):
+    return lambda text: [parse(word) for word in text.split()]
+
+
+def age(text):
+    m = re.fullmatch(r"([1-9]\d*)\s*([mhd])", text)
+    if not m:
+        raise ValueError("must be a time such as 90m, 30h or 8d")
+    return int(m[1]) * {"m": 60, "h": 3600, "d": 86400}[m[2]]
+
+
+HIDDEN = ("/home", "/root", "/run/user", "/tmp", "/var/tmp")          # as allswell.service sets it
+
+
+def hidden(path):
+    return next((d for d in HIDDEN if (path + "/").startswith(d + "/")), None)
+
+
+def visible(text):
+    path = os.path.normpath(text)
+    if not path.startswith("/"):
+        raise ValueError("must be a full path, from /")
+    if hidden(path):
+        raise ValueError(f"allswell cannot see files under {hidden(path)}; /var/lib/allswell-checks/ is the place for them")
+    return path
+
+
+def address(text):
+    """"127.0.0.1", "127.0.0.1:5335" or "[::1]:53" -> (IP, port)"""
+    m = re.fullmatch(r"(?:\[([0-9a-fA-F:.]+)\]|([0-9.]+))(?::(\d{1,5}))?", text)
+    try:
+        socket.inet_pton(socket.AF_INET6 if m[1] else socket.AF_INET, m[1] or m[2])
+        return m[1] or m[2], int(number(1, 65535)(m[3] or "53"))
+    except (TypeError, OSError, ValueError):
+        raise ValueError("must be an IP address, with a port if it is not 53: 127.0.0.1:5335") from None
+
+
+NAME = pattern(r"[\w.@:-]+", "one name")
+SCHEMA = {          # section, or kind of check: {option: parser of its value}
+    "allswell": {"name": pattern(r"[^<>&\n]{1,60}", "one line without < > &"),
+              "language": pattern("|".join(TEXTS), " or ".join(TEXTS)),
+              "services": several(NAME), "mounts": several(visible),
+              "interface": NAME, "disk": NAME, "usb": NAME},
+    "alerts": {"temp": number(1, 120), "ram": number(1, 1000000), "disk": number(1, 100)},
+    "file": {"path": visible, "max_age": age, "min": number(), "max": number(), "unit": str},
+    "dns": {"server": address, "ask": pattern(r"([\w-]{1,63}\.)*[\w-]{1,63}", "a domain name")},
+    "http": {"url": pattern(r"https?://\S+", "an address that starts with http:// or https://"),
+             "host": pattern(r"[\w.:-]+", "a host name")},
+}
+OPTIONAL = {"min", "max", "unit", "host"}
+LIMITS = {"temp": 80, "ram": 100, "disk": 90}
+
+
+def load_config(path):
+    """The settings: .name, .language (of the messages), .page_language ("": the browser's), .services, .mounts,
+    .interface, .disk, .usb, .limits {temp, ram, disk} and .checks [{kind, name, ...}]; without a file (path None)
+    or a line in it, the default or None: discover() finds the rest. ConfigError says in one line what is wrong and where."""
+    ini = configparser.ConfigParser(interpolation=None, default_section="", inline_comment_prefixes=("#",))
+    try:
+        if path:
+            with open(path, encoding="utf-8") as f:
+                ini.read_file(f)
+    except (OSError, UnicodeDecodeError, configparser.Error) as e:
+        raise ConfigError(f"{path}: " + " ".join(str(e).split())) from None
+    found, checks = {}, []
+    for section in ini.sections():
+        kind, _, name = section.partition(" ")
+        name, opts = name.strip(), {}
+        if kind not in SCHEMA or (kind in CHECK_FAILS) != bool(name):
+            raise ConfigError(f"{path}: [{section}]: no such section; there are [allswell], [alerts], "
+                              "[file NAME], [dns NAME] and [http NAME]")
+        for key, text in ini[section].items():
+            if key not in SCHEMA[kind]:
+                raise ConfigError(f"{path}: [{section}] {key}: no such setting; "
+                                  f"there are {', '.join(SCHEMA[kind])}")
+            try:
+                if not text:
+                    raise ValueError("has no value")
+                opts[key] = SCHEMA[kind][key](text)
+            except ValueError as e:
+                raise ConfigError(f"{path}: [{section}] {key} = {' '.join(text.split())}: {e}") from None
+        missing = [k for k in SCHEMA[kind] if name and k not in opts and k not in OPTIONAL]
+        if missing:
+            raise ConfigError(f"{path}: [{section}]: {missing[0]} is missing")
+        if opts.get("min", -1e15) > opts.get("max", 1e15):
+            raise ConfigError(f"{path}: [{section}]: min is above max")
+        if (kind, name) in found:
+            raise ConfigError(f"{path}: [{section}]: there are two sections with this name")
+        found[kind, name] = opts
+        if name:
+            checks.append({"kind": kind, "name": name, **opts})
+    own = dict.fromkeys(SCHEMA["allswell"]) | {"services": [], **found.get(("allswell", ""), {})}
+    own.update(page_language=own["language"] or "", language=own["language"] or "en")
+    return types.SimpleNamespace(**own, limits={**LIMITS, **found.get(("alerts", ""), {})}, checks=checks)
+
+
+def discover(conf):
+    """Fill in what the settings leave out, as this machine has it now. The interface is found
+    again at every sample (Monitor.sample): at boot the network may come after allswell."""
+    disks, found = drives(read("/proc/self/mountinfo") or "", read("/proc/diskstats") or "")
+    conf.name = conf.name or socket.gethostname().partition(".")[0]
+    conf.mounts = conf.mounts or found
+    conf.disk = conf.disk or disks.get("/")
+    conf.usb = conf.usb or next((disks[m] for m in conf.mounts if disks.get(m) not in (None, conf.disk)), None)
+    return conf
+
+
+# ---- Parsers of /proc and command output (tested on files captured on real machines) ----
+
+def cpu_times(stat):
+    """(busy, total) jiffies from the first line of /proc/stat; guest time is already in user."""
+    v = [int(x) for x in stat.split("\n", 1)[0].split()[1:9]]
+    return sum(v) - v[3] - v[4], sum(v)
+
+
+def meminfo(text):
+    """{name: kB} from /proc/meminfo."""
+    out = {}
+    for line in text.splitlines():
+        name, _, rest = line.partition(":")
+        out[name] = int(rest.split()[0])
+    return out
+
+
+def sectors_written(diskstats, dev):
+    for line in diskstats.splitlines():
+        f = line.split()
+        if len(f) > 9 and f[2] == dev:
+            return int(f[9])
+    return None
+
+
+def drives(mountinfo, diskstats):
+    """({mount point: disk it is on}, [mount points to watch]) of the block devices.
+    Watched: / and each other device once, at its first mount point. "ro" is no reason to leave
+    one out: in the sandbox of allswell.service every mount is read-only."""
+    names = {f"{f[0]}:{f[1]}": f[2] for f in map(str.split, diskstats.splitlines())}
+    disks, watched, seen = {}, [], set()
+    for line in mountinfo.splitlines():
+        left, _, right = line.partition(" - ")
+        number, mount = left.split()[2], re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), left.split()[4])
+        fstype, source = right.split()[:2]
+        if not source.startswith("/dev/") and mount != "/":
+            continue
+        dev = names.get(number) or os.path.basename(os.path.realpath(source))        # btrfs has no number of its own
+        part = re.fullmatch(r"((?:mmcblk|nvme\d+n|nbd|md)\d+)p\d+|((?:[shv]|xv)d[a-z]+)\d+", dev)
+        whole = part and (part[1] or part[2])
+        disks[mount] = next((d for d in (whole, dev) if d in names.values()), None)
+        if mount == "/" or not (seen & {number, source} or hidden(mount) or source.startswith("/dev/loop")
+                                or fstype in ("iso9660", "udf", "squashfs", "erofs")          # full by nature
+                                or re.match(r"/(boot|efi)(/|$)|(/run)?/media/[^/]+/.", mount)):   # sticks of a desktop
+            watched.append(mount)
+        seen |= {number, source}
+    return disks, watched or ["/"]
+
+
+def default_interface(route):
+    """The interface of the default route with the lowest metric in /proc/net/route, or None"""
+    rows = [line.split() for line in route.splitlines()[1:]]
+    return min(((int(r[6]), r[0]) for r in rows if r[1] == r[7] == "00000000"), default=(0, None))[1]
+
+
+def throttled(text):
+    """'throttled=0x50005' -> 0x50005, None if vcgencmd said anything else"""
+    m = re.match(r"throttled=(0x[0-9a-f]+)", text or "")
+    return int(m[1], 16) if m else None
+
+
+def unit_states(slice_dir, services):
+    """{unit: "active" | "inactive"} from each unit's cgroup.events ("populated 1" means
+    it has running processes; no file means not running), {} if the slice is unreadable.
+    systemctl is not used: under DynamicUser `systemctl is-active` prints nothing."""
+    if not os.access(slice_dir, os.R_OK | os.X_OK):
+        return {}
+    states = {}
+    for svc in services:
+        try:
+            with open(f"{slice_dir}/{svc}.service/cgroup.events") as f:
+                states[svc] = "active" if "populated 1" in f.read().splitlines() else "inactive"
+        except FileNotFoundError:
+            states[svc] = "inactive"
+    return states
+
+
+def counters(stat, diskstats, rx, tx, conf):
+    return {"cpu": cpu_times(stat), "sd": sectors_written(diskstats, conf.disk),
+            "usb": sectors_written(diskstats, conf.usb), "rx": reading(rx), "tx": reading(tx)}
+
+
+def rates(a, b, dt):
+    """CPU % and kB/s between two counters() taken dt seconds apart, and the bytes
+    written to each disk; None where a counter is missing or went back."""
+    busy, total = (y - x for x, y in zip(a["cpu"], b["cpu"]))
+    out = {"cpu": 100 * busy / total if total > 0 else None}
+    for k, unit in (("sd", 512), ("usb", 512), ("rx", 1), ("tx", 1)):
+        ok = a[k] is not None and b[k] is not None and b[k] >= a[k]
+        out[k + "_bytes"] = (b[k] - a[k]) * unit if ok else None
+        out[k] = out[k + "_bytes"] / dt / 1024 if ok else None
+    return out
+
+
+def disk(mount):
+    try:
+        s = os.statvfs(mount) if os.path.ismount(mount) else None
+    except OSError:                            # the drive died while mounted
+        s = None
+    if not s:
+        return {"mount": mount, "missing": True}
+    used = (s.f_blocks - s.f_bfree) * s.f_frsize
+    avail = s.f_bavail * s.f_frsize
+    return {"mount": mount, "total": s.f_blocks * s.f_frsize, "free": avail,
+            "pct": round(100 * used / (used + avail), 1)}
+
+
+def run(argv):
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+# ---- Checks from the settings file: each returns (good, value) -----------------
+
+def check_file(c):
+    """Bad: None (no file, or unreadable), {"age": seconds} (too old), the number out of
+    bounds, or the text found where min or max want a number. Good: the number, if any."""
+    try:
+        st = os.stat(c["path"])
+        if not stat.S_ISREG(st.st_mode):                 # opening a pipe would wait for ever
+            return False, None
+        with open(c["path"], errors="replace") as f:
+            line = f.readline(200).strip()
+    except OSError:
+        return False, None
+    old = time.time() - st.st_mtime
+    if old > c["max_age"]:
+        return False, {"age": round(old)}
+    try:
+        v = number()(line)
+    except ValueError:
+        return (True, None) if "min" not in c and "max" not in c else (False, line[:40])
+    return c.get("min", v) <= v <= c.get("max", v), v
+
+
+RCODES = {1: "FORMERR", 2: "SERVFAIL", 3: "NXDOMAIN", 5: "REFUSED"}
+
+
+def dns_answer(msg):
+    """(rcode, True if there is an IPv4 address among the answers) of a DNS reply"""
+    def skip_name(i):
+        while msg[i]:
+            if msg[i] >= 0xC0:                           # a pointer to a name given before
+                return i + 2
+            i += msg[i] + 1
+        return i + 1
+
+    flags, questions, answers = struct.unpack(">3H", msg[2:8])
+    i, found = 12, False
+    for _ in range(questions):
+        i = skip_name(i) + 4
+    for _ in range(answers):
+        i = skip_name(i)
+        rtype, _, _, size = struct.unpack(">2HIH", msg[i:i + 10])
+        found = found or rtype == 1
+        i += 10 + size
+    return flags & 15, found
+
+
+def check_dns(c, wait=3):
+    """Bad: None (no answer) or the error the server gave."""
+    host, port = c["server"]
+    qid = os.urandom(2)
+    name = b"".join(bytes([len(p)]) + p.encode() for p in c["ask"].split("."))
+    try:
+        with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(wait)
+            s.connect((host, port))
+            s.send(qid + struct.pack(">5H", 0x100, 1, 0, 0, 0) + name + b"\0" + struct.pack(">2H", 1, 1))
+            msg = s.recv(4096)
+        if msg[:2] != qid:
+            return False, None
+        rcode, found = dns_answer(msg)
+    except (OSError, IndexError, struct.error):
+        return False, None
+    return rcode == 0 and found, RCODES.get(rcode, f"RCODE {rcode}") if rcode else None if found else "NODATA"
+
+
+def check_http(c):
+    """Bad: None (no answer) or the HTTP status."""
+    host = ["-H", "Host: " + c["host"]] if "host" in c else []
+    out = run(["curl", "-q", "-s", "-o", "/dev/null", "-m", "5", "-w", "%{http_code}", *host, c["url"]])
+    status = int(out or 0)
+    return 200 <= status < 400, status or None
+
+
+CHECKS = {"file": check_file, "dns": check_dns, "http": check_http}
+
+
+def watchdog():
+    """Tell systemd the loop is alive (WatchdogSec= in allswell.service)."""
+    path = os.environ.get("NOTIFY_SOCKET")
+    if path:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+            s.sendto(b"WATCHDOG=1", "\0" + path[1:] if path[0] == "@" else path)
+
+
+# ---- History in RAM ----------------------------------------------------------
+
+class Tier:
+    """Columns of one resolution: times in an int64 array, values in float32 arrays."""
+
+    def __init__(self, step, span, fields):
+        self.step, self.cap = step, span // step
+        self.t = array.array("q")
+        self.cols = {f: array.array("f") for f in fields}
+
+    def append(self, t, rec):
+        self.t.append(t)
+        for f, col in self.cols.items():
+            v = rec.get(f)
+            col.append(NAN if v is None else v)
+        extra = len(self.t) - self.cap
+        if extra > 60:                         # trim in chunks, not on every append
+            del self.t[:extra]
+            for col in self.cols.values():
+                del col[:extra]
+
+    def since(self, t0):
+        i = bisect.bisect_left(self.t, t0)
+        out = {"t": self.t[i:].tolist()}
+        for f, col in self.cols.items():
+            out[f] = [rnd(f, v) for v in col[i:]]
+        return out
+
+
+def average(recs):
+    out = {}
+    for f in FIELDS:
+        vals = [r[f] for r in recs if r.get(f) is not None]
+        out[f] = sum(vals) / len(vals) if vals else None
+    for f in MAXED:
+        vals = [r.get(f + "_max", r.get(f)) for r in recs]
+        vals = [v for v in vals if v is not None]
+        out[f + "_max"] = max(vals) if vals else None
+    return out
+
+
+class History:
+    def __init__(self):
+        agg = [*FIELDS, *(f + "_max" for f in MAXED)]
+        self.tiers = [Tier(step, span, FIELDS if i == 0 else agg)
+                      for i, (step, span) in enumerate(TIERS)]
+        self.pending = [[] for _ in TIERS[1:]]  # [bucket, record] waiting for tiers 1 and 2
+        self.days = []                          # [date, SD bytes written, USB bytes written]
+
+    def add(self, t, rec):
+        self.tiers[0].append(t, rec)
+        self._feed(1, t, rec)
+
+    def _feed(self, i, t, rec):
+        tier, pend = self.tiers[i], self.pending[i - 1]
+        bucket = t - t % tier.step
+        if pend and pend[0][0] != bucket:
+            start, point = pend[0][0], average([r for _, r in pend])
+            pend.clear()
+            tier.append(start, point)
+            if i + 1 < len(self.tiers):
+                self._feed(i + 1, start, point)
+        pend.append([bucket, rec])
+
+    def add_bytes(self, t, sd, usb):
+        day = time.strftime("%Y-%m-%d", time.localtime(t))
+        if not self.days or self.days[-1][0] != day:
+            self.days.append([day, 0, 0])
+            del self.days[:-31]
+        self.days[-1][1] += sd or 0
+        self.days[-1][2] += usb or 0
+
+    def dump(self):
+        """{"tiers": [...], "pending": ..., "days": ... as pieces of JSON, without the closing brace:
+        a month of numbers as Python objects all at once would take 3 MB."""
+        start = '{"tiers":['
+        for tier in self.tiers:
+            yield start + '{"t":' + compact(tier.t.tolist())
+            for f, col in tier.cols.items():
+                yield f',"{f}":' + compact([rnd(f, v) for v in col])
+            start = "},"
+        yield '}],"pending":' + compact(self.pending) + ',"days":' + compact(self.days)
+
+    def restore(self, d):
+        for tier, cols in zip(self.tiers, d["tiers"]):
+            for j, t in enumerate(cols["t"]):
+                tier.append(t, {f: cols[f][j] for f in tier.cols if f in cols})
+        self.pending, self.days = d["pending"], d["days"]
+
+
+# ---- Alerts ------------------------------------------------------------------
+
+class Alerts:
+    """Messages about conditions that start and clear, and the log of these events:
+    {kind, name, start, end, value}, oldest first; end is None while it lasts, and equals
+    start in an event with no length ("dip", "reboot"). value is the one at the start."""
+
+    def __init__(self, send, conf):
+        self.send, self.conf = send, conf
+        self.events = []
+        self.streak = {}       # (kind, name) -> [checks in a row that disagree with the state, time of the first]
+        self.changed = False   # an event started or ended since the last save
+        self.since = round(time.time())     # events from here on were timed by this process
+
+    def add(self, kind, name, value, start, end=None):
+        self.events.append({"kind": kind, "name": name, "start": start, "end": end, "value": value})
+        if len(self.events) > EVENTS:
+            self.events.remove(next(e for e in self.events if e["end"] is not None))
+        self.changed = True
+
+    def active(self, kind, name):
+        return next((e for e in self.events if e["end"] is None and (e["kind"], e["name"]) == (kind, name)), None)
+
+    def check(self, kind, name, bad, need, value=None):
+        """bad: True, False or None (no reading). The state flips after `need` checks in a
+        row disagree with it, and the event starts or ends at the first of them."""
+        key, event = (kind, name), self.active(kind, name)
+        if bad is None or bad == (event is not None):
+            self.streak.pop(key, None)
+            return
+        streak = self.streak.setdefault(key, [0, round(time.time())])
+        streak[0] += 1
+        if streak[0] < need:
+            return
+        del self.streak[key]
+        if bad:
+            self.add(kind, name, value, streak[1])
+            self.send(message(self.conf, kind, name, value))
+        else:
+            event["end"] = max(event["start"], streak[1])
+            self.changed = True
+            self.send(message(self.conf, kind, name, value, event["end"] - event["start"]))
+
+    def shift(self, step):
+        """The clock was set `step` seconds forward: move the times this process took from it."""
+        for e in self.events:
+            for k in ("start", "end"):
+                if e[k] is not None and e[k] >= self.since:
+                    e[k] += step
+        for streak in self.streak.values():
+            streak[1] += step
+        self.since += step
+        self.changed = True
+
+
+def curl_config(url, *options):
+    """The stdin of curl -K -: tokens and texts stay off its command line, which every user can see."""
+    def quoted(v):
+        return v.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    return "".join(f'{k} = "{quoted(v)}"\n' for k, v in (("url", url), *options))
+
+
+class Channels:
+    """Sends a text everywhere the alerts file names: lines NAME="value" with TELEGRAM_TOKEN (or
+    TOKEN) and TELEGRAM_CHAT_ID (or CHAT_ID), NTFY_URL and NTFY_TOKEN, COMMAND."""
+    api = "https://api.telegram.org"
+    retry_delay = "30"         # s; 120 tries, so an hour without internet loses nothing
+
+    def __init__(self, path, dry_run, conf):
+        self.dry_run, self.conf, self.procs = dry_run, conf, []
+        self.set = dict(re.findall(r'^(?:TELEGRAM_)?(TOKEN|CHAT_ID|NTFY_URL|NTFY_TOKEN|COMMAND)="(.+)"\s*$',
+                                   read(path) or "", re.M))
+        if not dry_run:
+            names = ", ".join(name for name, _, _ in self.jobs(""))
+            log(f"alerts go to: {names}" if names else "no channel for the alerts: they go to the journal only")
+
+    def jobs(self, text):
+        """[(channel, command, its stdin)]"""
+        s, jobs = self.set, []
+        curl = ["curl", "-q", "-fs", "-o", "/dev/null", "-m", "10", "--retry", "120",
+                "--retry-delay", self.retry_delay, "--retry-all-errors", "-K", "-"]
+        if "TOKEN" in s and "CHAT_ID" in s:
+            jobs.append(("telegram", curl, curl_config(f"{self.api}/bot{s['TOKEN']}/sendMessage",
+                        ("data-urlencode", "chat_id=" + s["CHAT_ID"]), ("data-urlencode", "text=" + text))))
+        if "NTFY_URL" in s:
+            login = [("header", "Authorization: Bearer " + s["NTFY_TOKEN"])] if "NTFY_TOKEN" in s else []
+            jobs.append(("ntfy", curl, curl_config(s["NTFY_URL"], *login, ("data-raw", text))))
+        if "COMMAND" in s:
+            jobs.append(("command", ["timeout", "60", "sh", "-c", s["COMMAND"]], text + "\n"))
+        return jobs
+
+    def __call__(self, text):
+        if self.dry_run:
+            print("ALERT", text, flush=True)
+            return
+        log("alert: " + text)
+        text += "\n" + TEXTS[self.conf.language]["time"].format(t=time.strftime("%H:%M"))     # it may arrive much later
+        for name, argv, stdin in self.jobs(text):
+            p = subprocess.Popen(argv, stdin=subprocess.PIPE)
+            self.procs.append((name, p))
+            try:
+                p.stdin.write(stdin.encode())
+                p.stdin.close()
+            except BrokenPipeError:            # a command that does not read the text
+                pass
+
+    def reap(self):
+        for name, p in [(name, p) for name, p in self.procs if p.poll() is not None]:
+            self.procs.remove((name, p))
+            if p.returncode:
+                log(f"alert not sent: {name}, exit code {p.returncode}")
+
+
+# ---- The monitor -------------------------------------------------------------
+
+class Monitor:
+    def __init__(self, state_dir, dry_run, conf, alerts_file=ALERTS):
+        self.conf = discover(conf)
+        self.path = os.path.join(state_dir, "history.json.gz")
+        self.history = History()
+        self.channels = Channels(alerts_file, dry_run, conf)
+        self.alerts = Alerts(self.channels, conf)
+        # Checks: c["due"] is the monotonic time of the next run, "ok" and "value" the newest result
+        self.checks = [{**c, "due": 0, "ok": None, "value": None} for c in conf.checks]
+        self.todo, self.done = queue.SimpleQueue(), queue.SimpleQueue()    # to and from the thread
+        self.clock = time.time() - time.monotonic()
+        hw = sorted(os.listdir(FAN_HWMON)) if os.path.isdir(FAN_HWMON) else []
+        self.fan = os.path.join(FAN_HWMON, hw[0]) if hw else None
+        self.interface = conf.interface
+        # The page leaves out what this machine does not have. On USB the second disk is called USB, elsewhere by its name
+        self.has = {"temp": False, "fan": bool(self.fan), "services": bool(conf.services),
+                    "power": any(os.access(d + "/vcgencmd", os.X_OK) for d in os.environ.get("PATH", "").split(":"))}
+        where = os.path.realpath(f"/sys/block/{conf.usb}")
+        self.usb_name = conf.usb and ("USB" if "/usb" in where or not os.path.exists(where) else conf.usb)
+        self.prev = None           # (monotonic time, counters)
+        self.last = None           # the newest sample, for /api,
+        self.last_at = 0           #   and its monotonic time
+        self.boot = read("/proc/sys/kernel/random/boot_id")
+        self.past = 0              # get_throttled's "since boot" bits already known
+        self.status = {"services": {}, "throttled": None}
+        self.ticks, self.saved, self.errors = 0, time.monotonic(), set()
+
+    def attempt(self, job, *args):
+        """Run a job; on an exception keep going, log each kind of error once, return None."""
+        try:
+            return job(*args)
+        except Exception as e:
+            msg = f"{job.__name__}: {type(e).__name__}: {e}"
+            if msg not in self.errors:
+                self.errors.add(msg)
+                log("error in " + msg)
+
+    def tick(self):
+        started = time.monotonic()
+        # A Pi has no battery for its clock: after a power cut it runs behind until the
+        # network time comes, minutes later, and then jumps by the length of the cut.
+        clock = time.time() - started
+        if abs(clock - self.clock) > 5:
+            self.alerts.shift(round(clock - self.clock))
+        self.clock = clock
+        self.attempt(self.sample)
+        self.attempt(watchdog)
+        if self.ticks % 6 == 0:
+            self.attempt(self.check_status)
+        self.attempt(self.collect_checks)
+        self.alerts.check("sample", "", self.last_at < started, SAMPLE_FOR // STEP)
+        if self.alerts.changed or time.monotonic() - self.saved >= 3600:
+            self.attempt(self.save)
+        self.ticks += 1
+        self.channels.reap()
+
+    def run_checks(self):
+        """The background thread: checks one after another, each may wait for its timeout."""
+        while True:
+            c = self.todo.get()
+            self.done.put((c, self.attempt(CHECKS[c["kind"]], c) or (False, None)))
+
+    def collect_checks(self):
+        """Take the finished checks from the thread and hand it those that are due."""
+        now = time.monotonic()
+        while not self.done.empty():
+            c, (c["ok"], c["value"]) = self.done.get()
+            kind, name = c["kind"], c["name"]
+            self.alerts.check(kind, name, not c["ok"], CHECK_FAILS[kind], c["value"])
+            settled = c["ok"] and not self.alerts.active(kind, name)
+            c["due"] = now + (CHECK_EVERY if settled else CHECK_AGAIN)
+        for c in self.checks:
+            if c["due"] <= now:
+                c["due"] = float("inf")                  # until its result is back
+                self.todo.put(c)
+
+    def sample(self):
+        t, mono = round(time.time()), time.monotonic()
+        net = self.conf.interface or default_interface(read("/proc/net/route") or "") or self.interface
+        if net != self.interface and self.prev:
+            self.prev[1].update(rx=None, tx=None)            # the counters of another interface
+        self.interface, net = net, f"/sys/class/net/{net}/statistics/"
+        cur = counters(read("/proc/stat"), read("/proc/diskstats"),
+                       read(net + "rx_bytes"), read(net + "tx_bytes"), self.conf)
+        mem = meminfo(read("/proc/meminfo"))
+        load = [float(x) for x in read("/proc/loadavg").split()[:3]]
+        rec = {"load": load[0], "temp": reading(read(THERMAL), 1000),
+               "fan": self.fan and reading(read(self.fan + "/fan1_input")),
+               "mem": (mem["MemTotal"] - mem["MemAvailable"]) / 1024,
+               "avail": mem["MemAvailable"] / 1024,
+               "swap": (mem["SwapTotal"] - mem["SwapFree"]) / 1024}
+        if self.prev:
+            r = rates(self.prev[1], cur, mono - self.prev[0])
+            rec.update((k, r[k]) for k in ("cpu", "sd", "usb", "rx", "tx"))
+            self.history.add(t, rec)
+            self.history.add_bytes(t, r["sd_bytes"], r["usb_bytes"])
+        self.prev = (mono, cur)
+        disks = [disk(m) for m in self.conf.mounts]
+        pwm = reading(self.fan and read(self.fan + "/pwm1"))
+        self.last = {"t": t, "point": {"t": t, **{f: rnd(f, rec.get(f)) for f in FIELDS}},
+                     "load": load, "pwm": pwm and round(pwm),
+                     "mem_total": round(mem["MemTotal"] / 1024),
+                     "swap_total": round(mem["SwapTotal"] / 1024),
+                     "uptime": round(float(read("/proc/uptime").split()[0])), "disks": disks}
+        self.last_at = mono
+        self.has["temp"] = self.has["temp"] or rec["temp"] is not None
+        self.check_alerts(rec, disks)
+
+    def check_alerts(self, rec, disks):
+        temp, avail, limits = rec["temp"], rec["avail"], self.conf.limits
+        self.alerts.check("temp", "", None if temp is None else temp >= limits["temp"], TEMP_FOR // STEP, temp)
+        self.alerts.check("ram", "", avail < limits["ram"], RAM_FOR // STEP, round(avail))
+        for d in disks:
+            pct, m = d.get("pct"), d["mount"]
+            self.alerts.check("mount", m, pct is None, DISK_FOR // STEP)
+            self.alerts.check("disk", m, None if pct is None else pct >= limits["disk"], DISK_FOR // STEP, pct)
+
+    def check_status(self):
+        services = unit_states(SLICE, self.conf.services)
+        raw = throttled(run(["vcgencmd", "get_throttled"]))
+        self.status = {"services": services, "throttled": raw}
+        for svc, state in services.items():
+            self.alerts.check("service", svc, state != "active", SERVICE_CHECKS)
+        self.alerts.check("throttled", "", None if raw is None else bool(raw & THROTTLED_NOW), 1, raw)
+        if raw is not None:
+            past = raw >> 16 & 0xF
+            new = past & ~self.past & ~raw
+            if new:
+                now = round(time.time())
+                self.alerts.add("dip", "", new, now, now)
+                self.alerts.send(message(self.conf, "dip", v=raw, bits=new))
+            self.past = past
+
+    def api(self):
+        if not self.last:
+            return {"step": STEP, "starting": True, "disk": self.conf.disk}
+        return {"step": STEP, "age": round(time.monotonic() - self.last_at),
+                **self.last, **self.status, "days": self.history.days,
+                "interface": self.interface, "disk": self.conf.disk, "usb": self.usb_name, "has": self.has,
+                "limits": self.conf.limits,
+                "checks": [{k: c.get(k) for k in ("kind", "name", "ok", "value", "unit")} for c in self.checks],
+                "events": sorted(self.alerts.events, key=lambda e: (e["end"] is not None, -e["start"]))}
+
+    def history_api(self, rng):
+        i, span = RANGES[rng]
+        tier = self.history.tiers[i]
+        return {"range": rng, "step": tier.step, **tier.since(round(time.time()) - span)}
+
+    def save(self):
+        self.saved, self.alerts.changed = time.monotonic(), False
+        rest = {"v": 1, "saved": round(time.time()), "events": self.alerts.events, "past": [self.boot, self.past],
+                "alerts": {}}          # the version before the event log loads nothing without it
+        tmp = self.path + ".tmp"
+        with open(tmp, "wb") as f:
+            with gzip.GzipFile("", "wb", 6, f, mtime=0) as z:
+                for piece in self.history.dump():
+                    z.write(piece.encode())
+                z.write(("," + compact(rest)[1:]).encode())
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, self.path)
+
+    def load(self):
+        try:
+            with gzip.open(self.path) as f:
+                data = json.load(f)
+            self.history.restore(data)
+            self.restore_events(data)
+        except FileNotFoundError:
+            return
+        except Exception as e:
+            self.history, self.alerts.events = History(), []
+            log(f"history not loaded from {self.path}: {type(e).__name__}: {e}")
+            return
+        log(f"history loaded: saved {time.strftime('%Y-%m-%d %H:%M', time.localtime(data['saved']))}, "
+            f"{len(self.history.tiers[2].t)} ten-minute points")
+
+
+    def restore_events(self, data):
+        now, events = round(time.time()), data.get("events")
+        if events is None:                   # saved before the event log: {"service nginx": its message}
+            keys = [key.partition(" ") for key in data["alerts"]]
+            events = [{"kind": kind, "name": name, "start": data["saved"], "end": None, "value": None}
+                      for kind, _, name in keys]
+        names = {"service": self.conf.services, "mount": self.conf.mounts, "disk": self.conf.mounts}
+        for kind in CHECKS:
+            names[kind] = [c["name"] for c in self.conf.checks if c["kind"] == kind]
+        for e in events:                     # nothing would end the event of a name gone from the settings
+            if e["end"] is None and e["name"] not in names.get(e["kind"], [""]):
+                e["end"] = max(e["start"], data["saved"])
+        self.alerts.events = events
+        boot, past = data.get("past", (None, 0))
+        if boot == self.boot:
+            self.past = past
+        elif boot and self.boot:
+            started = now - round(float(read("/proc/uptime").split()[0]))
+            self.alerts.since = min(self.alerts.since, started)
+            self.alerts.add("reboot", "", None, started, started)
+
+
+# ---- HTTP: GET and HEAD only, one request per connection -----------------------
+
+CTYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+          ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
+REASONS = {200: "OK", 304: "Not Modified", 400: "Bad Request", 404: "Not Found",
+           405: "Method Not Allowed", 500: "Internal Server Error"}
+CSP = "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+
+def reply(status, body=b"", ctype="text/plain; charset=utf-8", cache="no-store",
+          gz=False, etag=None, head=False):
+    hdrs = [f"HTTP/1.1 {status} {REASONS[status]}", f"Content-Type: {ctype}",
+            f"Cache-Control: {cache}", "X-Content-Type-Options: nosniff",
+            "Referrer-Policy: no-referrer", "Connection: close"]
+    if ctype.startswith("text/html"):
+        hdrs.append("Content-Security-Policy: " + CSP)
+    if etag:
+        hdrs.append(f'ETag: "{etag}"')
+    if status == 405:
+        hdrs.append("Allow: GET, HEAD")
+    if gz and len(body) > 1024 and not ctype.startswith("font/"):     # woff2 is compressed
+        body = gzip.compress(body, 6, mtime=0)
+        hdrs += ["Content-Encoding: gzip", "Vary: Accept-Encoding"]
+    hdrs.append(f"Content-Length: {len(body)}")
+    return ("\r\n".join(hdrs) + "\r\n\r\n").encode() + (b"" if head else body)
+
+
+class Http:
+    def __init__(self, listen, monitor, static_dir, sel):
+        host, _, port = listen.rpartition(":")
+        if host in ("", "::", "[::]"):
+            self.sock = socket.create_server(("::", int(port)), family=socket.AF_INET6,
+                                             dualstack_ipv6=True)
+        else:
+            self.sock = socket.create_server((host.strip("[]"), int(port)))
+        self.sock.setblocking(False)
+        self.mon, self.sel, self.conns = monitor, sel, {}
+        self.static = {}
+        for name in sorted(os.listdir(static_dir)):
+            ctype = CTYPES.get(os.path.splitext(name)[1])
+            if ctype:
+                with open(os.path.join(static_dir, name), "rb") as f:
+                    body = f.read()
+                path = "/" if name == "index.html" else "/" + name
+                if path == "/":
+                    body = body.replace(b"{host}", monitor.conf.name.encode()).replace(
+                        b"{language}", monitor.conf.page_language.encode())
+                self.static[path] = (ctype, body, f"{zlib.crc32(body):08x}-{len(body)}")
+        sel.register(self.sock, selectors.EVENT_READ, self.accept)
+
+    def respond(self, head):
+        lines = head.split(b"\r\n\r\n", 1)[0].decode("latin-1").split("\r\n")
+        parts = lines[0].split()
+        if len(parts) != 3:
+            return reply(400)
+        method, target = parts[0], parts[1]
+        if method not in ("GET", "HEAD"):
+            return reply(405)
+        hdrs = {k.strip().lower(): v.strip() for k, _, v in (h.partition(":") for h in lines[1:])}
+        gz, h = "gzip" in hdrs.get("accept-encoding", ""), method == "HEAD"
+        path, _, query = target.partition("?")
+        args = dict(p.partition("=")[::2] for p in query.split("&"))
+        json_type = "application/json"
+        if path == "/api":
+            return reply(200, json.dumps(self.mon.api(), separators=(",", ":")).encode(),
+                         json_type, gz=gz, head=h)
+        if path == "/api/history" and args.get("range") in RANGES:
+            body = json.dumps(self.mon.history_api(args["range"]), separators=(",", ":"))
+            return reply(200, body.encode(), json_type, gz=gz, head=h)
+        if path in self.static:
+            ctype, body, etag = self.static[path]
+            if hdrs.get("if-none-match") == f'"{etag}"':
+                return reply(304, etag=etag, cache="no-cache", head=True)
+            cache = "no-cache, no-transform" if path == "/" else "no-cache"
+            return reply(200, body, ctype, cache, gz, etag, h)
+        return reply(404, b"not found\n", head=h)
+
+    def accept(self, sock, _events):
+        try:
+            conn, _ = sock.accept()
+        except OSError:
+            return
+        if len(self.conns) >= 32:
+            conn.close()
+            return
+        conn.setblocking(False)
+        self.conns[conn] = [b"", b"", time.monotonic() + 10]   # request, reply left, deadline
+        self.sel.register(conn, selectors.EVENT_READ, self.io)
+
+    def io(self, conn, _events):
+        st = self.conns[conn]
+        try:
+            if not st[1]:                                  # still reading the request
+                data = conn.recv(8192)
+                st[0] += data
+                if not data or len(st[0]) > 16384:
+                    return self.close(conn)
+                if b"\r\n\r\n" not in st[0]:
+                    return
+                try:
+                    st[1] = memoryview(self.respond(st[0]))
+                except Exception as e:                 # a bug in one reply must not stop the loop
+                    log(f"error in reply: {type(e).__name__}: {e}")
+                    st[1] = memoryview(reply(500))
+                self.sel.modify(conn, selectors.EVENT_WRITE, self.io)
+            st[1] = st[1][conn.send(st[1]):]
+            if not st[1]:
+                self.close(conn)
+        except BlockingIOError:
+            pass
+        except OSError:
+            self.close(conn)
+
+    def close(self, conn):
+        self.sel.unregister(conn)
+        conn.close()
+        del self.conns[conn]
+
+    def expire(self, now):
+        for conn in [c for c, st in self.conns.items() if st[2] < now]:
+            self.close(conn)
+
+
+def test_alert(conf, alerts_file):
+    """Send one message to every channel and wait for the answers."""
+    channels = Channels(alerts_file, False, conf)
+    channels(message(conf, "test"))
+    failed = not channels.procs
+    for name, p in channels.procs:
+        code = p.wait()
+        print(f"{name}: " + (f"NOT sent, exit code {code}" if code else "sent"), flush=True)
+        failed = failed or code != 0
+    return int(failed)
+
+
+def main(argv):
+    cred = os.environ.get("CREDENTIALS_DIRECTORY")
+    opts = {"--config": CONFIG if os.path.exists(CONFIG) else None,
+            "--alerts": os.path.join(cred, "alerts") if cred else ALERTS, "--listen": ":8090",
+            "--state": os.environ.get("STATE_DIRECTORY", "/var/lib/allswell"),
+            "--static": os.path.join(os.path.dirname(os.path.realpath(__file__)), "static")}
+    dry, only_check, test = (flag in argv for flag in ("--dry-run-alerts", "--check-config", "--test-alert"))
+    args = [a for a in argv if a not in ("--dry-run-alerts", "--check-config", "--test-alert")]
+    if len(args) % 2 or any(k not in opts for k in args[::2]):
+        sys.exit(__doc__)
+    opts.update(zip(args[::2], args[1::2]))
+    try:
+        conf = load_config(opts["--config"])
+    except ConfigError as e:
+        sys.exit(str(e))
+    if only_check:
+        print(f"{opts['--config'] or 'no settings file'}: OK, {len(conf.services)} services, {len(conf.checks)} checks")
+        return
+    if test:
+        sys.exit(test_alert(discover(conf), opts["--alerts"]))
+    os.makedirs(opts["--state"], exist_ok=True)
+
+    mon = Monitor(opts["--state"], dry, conf, opts["--alerts"])
+    mon.load()
+    threading.Thread(target=mon.run_checks, daemon=True).start()
+    sel = selectors.DefaultSelector()
+    http = Http(opts["--listen"], mon, opts["--static"], sel)
+    wake_r, wake_w = socket.socketpair()
+    for s in (wake_r, wake_w):
+        s.setblocking(False)
+    signal.set_wakeup_fd(wake_w.fileno())
+    stop = []
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, lambda *_: stop.append(1))
+    sel.register(wake_r, selectors.EVENT_READ, lambda s, _: s.recv(64))
+    log(f"allswell started: listening on {opts['--listen']}, state in {opts['--state']}"
+        + (", alerts dry-run" if dry else ""))
+
+    next_tick = time.monotonic() + (-time.time()) % STEP    # on the wall clock's 10 s
+    while not stop:
+        for key, events in sel.select(max(0.0, next_tick - time.monotonic())):
+            key.data(key.fileobj, events)
+        now = time.monotonic()
+        if now >= next_tick and not stop:
+            mon.tick()
+            next_tick += STEP
+            if next_tick <= now:
+                next_tick = now + (-time.time()) % STEP
+        http.expire(now)
+    mon.save()
+    log("allswell stopped, history saved")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

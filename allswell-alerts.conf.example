@@ -1,0 +1,16 @@
+# Where allswell sends its alerts: one channel or several, each line NAME="value". Without any, alerts
+# are only in journalctl -u allswell. This file holds tokens: only root may read it (mode 600).
+# After a change: sudo systemctl restart allswell
+# To try it:      sudo python3 /usr/local/lib/allswell/allswell.py --test-alert
+
+# Telegram: the token from @BotFather and the id of your chat with the bot
+#TELEGRAM_TOKEN="1234567890:AA..."
+#TELEGRAM_CHAT_ID="123456789"
+
+# ntfy: the full address of the topic; a token only if the topic needs one
+#NTFY_URL="https://ntfy.sh/a-topic-nobody-can-guess"
+#NTFY_TOKEN="tk_..."
+
+# A command that gets the text on its stdin. It runs as allswell's own user inside the sandbox of
+# allswell.service (no sudo, no /home, the disks read-only) and has 60 seconds
+#COMMAND="/usr/local/bin/my-alert"

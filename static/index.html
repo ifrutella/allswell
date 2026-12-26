@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en" data-language="{language}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{host}</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<script src="i18n.js"></script>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="uPlot.min.css">
+<link rel="stylesheet" href="style.css">
+<script src="uPlot.min.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<main>
+  <header class="top">
+    <div class="verdict">
+      <h1 id="verdict" role="status" aria-atomic="true" data-i18n="loading">Reading data from {host}…</h1>
+      <p id="summary"></p>
+    </div>
+    <div class="controls">
+      <fieldset class="seg ranges">
+        <legend class="visually-hidden" data-i18n="ranges">Chart period</legend>
+        <label><input type="radio" name="range" value="1h" checked> <span data-i18n="r_1h">1 h</span></label>
+        <label><input type="radio" name="range" value="24h"> <span data-i18n="r_24h">24 h</span></label>
+        <label><input type="radio" name="range" value="7d"> <span data-i18n="r_7d">7 days</span></label>
+        <label><input type="radio" name="range" value="30d"> <span data-i18n="r_30d">30 days</span></label>
+      </fieldset>
+      <button type="button" class="text-button icon-button" id="open-settings" aria-haspopup="dialog"
+              data-i18n-label="settings" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.78 4.73L10.05 1.99L13.95 1.99L14.22 4.73A7.6 7.6 0 0 1 15.57 5.29L17.70 3.54L20.46 6.30L18.71 8.43A7.6 7.6 0 0 1 19.27 9.78L22.01 10.05L22.01 13.95L19.27 14.22A7.6 7.6 0 0 1 18.71 15.57L20.46 17.70L17.70 20.46L15.57 18.71A7.6 7.6 0 0 1 14.22 19.27L13.95 22.01L10.05 22.01L9.78 19.27A7.6 7.6 0 0 1 8.43 18.71L6.30 20.46L3.54 17.70L5.29 15.57A7.6 7.6 0 0 1 4.73 14.22L1.99 13.95L1.99 10.05L4.73 9.78A7.6 7.6 0 0 1 5.29 8.43L3.54 6.30L6.30 3.54L8.43 5.29A7.6 7.6 0 0 1 9.78 4.73Z"/><circle cx="12" cy="12" r="3.2"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <section class="strip" aria-label="System status" data-i18n-label="strip">
+    <div class="cell" id="s-power"><h2 data-i18n="power">Power</h2><p class="state"></p><p class="note"></p></div>
+    <div class="cell" id="s-disks"><h2 data-i18n="disks">Disk space</h2><ul class="disks"></ul></div>
+    <div class="cell" id="s-services"><h2 data-i18n="services">Services</h2><ul class="services"></ul></div>
+    <div class="cell" id="s-checks"><h2 data-i18n="checks">Checks</h2><ul class="services"></ul></div>
+  </section>
+
+  <section class="panel" aria-label="Readings and charts" data-i18n-label="panel">
+    <article class="tile" id="t-cpu">
+      <header><h2 data-i18n="cpu">CPU</h2><span class="badge"></span></header>
+      <p class="value"></p><p class="note"></p><div class="plot" dir="ltr"></div>
+    </article>
+    <article class="tile" id="t-temp">
+      <header><h2 data-i18n="temp">Temperature</h2><span class="badge"></span></header>
+      <p class="value"></p><p class="note"></p><div class="plot" dir="ltr"></div>
+    </article>
+    <article class="tile" id="t-mem">
+      <header><h2 data-i18n="mem">Memory</h2><span class="badge"></span></header>
+      <p class="value"></p><p class="note"></p><p class="membar" aria-hidden="true"></p><div class="plot" dir="ltr"></div>
+    </article>
+    <article class="tile" id="t-disk">
+      <header><h2 data-i18n="disk">Disk writes</h2><span class="badge"></span></header>
+      <p class="value"></p><p class="note"></p><div class="plot" dir="ltr"></div>
+    </article>
+    <article class="tile" id="t-net">
+      <header><h2 data-i18n="net">Network</h2><span class="badge"></span></header>
+      <p class="value"></p><p class="note"></p><div class="plot" dir="ltr"></div>
+    </article>
+    <article class="tile" id="t-fan">
+      <header><h2 data-i18n="fan">Fan</h2><span class="badge"></span></header>
+      <p class="value"></p><p class="note"></p><div class="plot" dir="ltr"></div>
+    </article>
+    <article class="tile wide" id="t-days">
+      <header><h2 data-i18n="days">SD card writes per day</h2></header>
+      <div class="plot" dir="ltr"></div>
+    </article>
+    <article class="tile wide" id="t-events">
+      <header><h2 data-i18n="events">Events</h2></header>
+      <ul class="events"></ul>
+      <details hidden><summary></summary><ul class="events"></ul></details>
+    </article>
+  </section>
+
+  <footer><p id="updated"></p></footer>
+</main>
+<dialog id="settings" aria-labelledby="settings-title">
+  <h2 id="settings-title" data-i18n="settings">Settings</h2>
+  <form method="dialog">
+    <fieldset class="choice">
+      <legend data-i18n="style">Style</legend>
+      <label><input type="radio" name="style" value="term"> <span data-i18n="style_term">Terminal</span></label>
+      <label><input type="radio" name="style" value="paper"> <span data-i18n="style_paper">Paper</span></label>
+    </fieldset>
+    <fieldset class="choice">
+      <legend data-i18n="mode">Mode</legend>
+      <label><input type="radio" name="mode" value="auto"> <span data-i18n="mode_auto">Auto</span></label>
+      <label><input type="radio" name="mode" value="light"> <span data-i18n="mode_light">Light</span></label>
+      <label><input type="radio" name="mode" value="dark"> <span data-i18n="mode_dark">Dark</span></label>
+    </fieldset>
+    <div class="lang">
+      <label for="lang" data-i18n="lang">Language</label>
+      <select id="lang" name="lang"></select>
+    </div>
+    <button class="text-button" data-i18n="done">Done</button>
+  </form>
+</dialog>
+</body>
+</html>
