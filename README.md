@@ -1,33 +1,23 @@
 # allswell
 
-A light monitor for a Raspberry Pi or another small Linux server at home: one page with charts, and a message when something breaks and again when it recovers.
+A light monitor for a Raspberry Pi or another small Linux server at home. It's a single page of charts, and it sends you a message when something breaks and another when it works again.
 
 ![The page when everything is in order](docs/page.png)
 
+I made it for my Raspberry Pi 5, which has 1 GB of RAM. [Beszel](https://github.com/henrygd/beszel) 0.21.2 took 53 MB there (36 for the hub, 17 for the agent), and I wanted something lighter and nicer to look at, with only the things I need. allswell replaced it. It is one Python process that uses only the standard library, and it takes about 15 MB, or 18 MB once it holds a full month of history. Beszel does much more, so if you have several machines, containers or user accounts to look after, use Beszel.
+
 It watches:
 
-- CPU, temperature, memory, disk writes, network and fan, with charts for the last hour, day, week and month;
-- free space, and whether each drive is still mounted;
-- systemd services you name;
-- your own checks: a backup that has not run on time, a number a script writes to a file, a DNS server, a web address;
-- on a Raspberry Pi, undervoltage and throttling;
-- how much is written to the system disk each day, which is useful to know when that disk is an SD card.
-
-Alerts go to Telegram, [ntfy](https://ntfy.sh) or a command of your own.
-
-![The page when a service is down and a backup is late](docs/alert.png)
-
-The machine and the numbers in both pictures are made up.
-
-## Memory
-
-On a Raspberry Pi 5 with 1 GB of RAM, allswell takes about 15 MB, and 18 MB once it holds a full month of history. It is one Python process that uses only the standard library. To spare the SD card, the history stays in memory and is saved once an hour, to a file of less than 100 KB. A power cut can cost you up to an hour of charts.
-
-It replaced [Beszel](https://github.com/henrygd/beszel) on that Pi, where version 0.21.2 took 53 MB (36 for the hub, 17 for the agent). Beszel does much more: many machines on one page, containers, user accounts. If you need any of that, use Beszel.
+- CPU, temperature, memory, disk writes, network and fan, with charts for the last hour, day, week and month
+- free space, and whether each drive is still mounted
+- the systemd services you name
+- anything you add yourself: a backup that should have run by now, a number a script writes to a file, a DNS server, a web address
+- undervoltage and throttling on a Raspberry Pi
+- how much is written to the system disk each day, because SD cards wear out
 
 ## Install
 
-You need systemd, curl and Python 3.11 or newer; Debian and Raspberry Pi OS have a new enough Python since version 12.
+You need systemd, curl and Python 3.11 or newer. Debian and Raspberry Pi OS have that Python since version 12.
 
 ```bash
 git clone https://github.com/ifrutella/allswell.git
@@ -35,11 +25,11 @@ cd allswell
 sudo bash install.sh
 ```
 
-The script prints the address of the page, `http://<address of the machine>:8090/`. It finds the disks, the network interface and the sensors by itself, so the page works without any settings.
+The script prints the address of the page, `http://<address of the machine>:8090/`. It finds the disks, the network interface and the sensors by itself, so you can start without any settings.
 
-To update, run `git pull` and `sudo bash install.sh` again. Your settings and the history stay.
+To update, run `git pull` and `sudo bash install.sh` again. Your settings and the history stay. `sudo bash uninstall.sh` removes everything, including the settings, the alert tokens and the history.
 
-I run it on a Raspberry Pi 5 with Debian 13. Installing and removing it was also tested on clean virtual machines with Debian 12, Debian 13 and Ubuntu 24.04.
+Mine runs on Debian 13. I also tested installing and removing it on clean virtual machines with Debian 12, Debian 13 and Ubuntu 24.04.
 
 ## Keep it inside your network
 
@@ -55,7 +45,7 @@ ExecStart=/usr/bin/python3 -m allswell --listen 127.0.0.1:8090 --state /var/lib/
 
 ## Settings
 
-`/etc/allswell.conf` holds the settings. Every line is optional, and the file explains each one. For example:
+They are in `/etc/allswell.conf`. Every line is optional, and the file explains each one. For example:
 
 ```ini
 [allswell]
@@ -75,7 +65,7 @@ url = http://127.0.0.1/
 host = blog.example.com
 ```
 
-For the `[file …]` check above, end the backup script with `touch /var/lib/allswell-checks/nightly-backup`. When the file gets older than 30 hours, you get an alert. allswell can't see files under `/home`, `/root` or `/tmp`. If the first line of such a file is a number, the page shows it, and you can set limits for it with `min` and `max`.
+For the `[file …]` check above, end the backup script with `touch /var/lib/allswell-checks/nightly-backup`. When the file gets older than 30 hours, you get an alert. If the first line of such a file is a number, the page shows it, and you can set limits for it with `min` and `max`. allswell can't see files under `/home`, `/root` or `/tmp`.
 
 Check the file and restart after a change:
 
@@ -85,42 +75,37 @@ sudo python3 /usr/local/lib/allswell/allswell.py --check-config && sudo systemct
 
 ## Alerts
 
-Put the Telegram token, the ntfy address or your command into `/etc/allswell-alerts.conf`, which only root can read. Then restart allswell and send a test message:
+![The page when a service is down and a backup is late](docs/alert.png)
+
+Alerts go to Telegram, [ntfy](https://ntfy.sh) or a command of your own, in English or Ukrainian. Put the Telegram token, the ntfy address or your command into `/etc/allswell-alerts.conf`, which only root can read. Then restart allswell and send a test message:
 
 ```bash
 sudo systemctl restart allswell
 sudo python3 /usr/local/lib/allswell/allswell.py --test-alert
 ```
 
-Short spikes don't cause alerts: temperature and memory have to stay past the limit for 5 minutes, a disk for 1 minute, and a service has to be down in two checks a minute apart. Alerts are in English or Ukrainian.
+Short spikes don't cause alerts: temperature and memory have to stay past the limit for 5 minutes, a disk for 1 minute, and a service has to be down in two checks a minute apart.
 
 allswell can't tell you that the whole machine is down, because it runs on that machine.
 
-## The page
+## Good to know
 
-The gear button switches between two styles, light and dark, and 12 languages: English, Ukrainian, Chinese, Hindi, Spanish, Arabic, French, Bengali, Portuguese, Russian, Indonesian and German. The browser remembers the choice.
+- To spare the SD card, the history stays in memory and is saved once an hour, to a file of less than 100 KB. A power cut can cost you up to an hour of charts.
+- The gear button has two styles (Terminal and Paper), a light and a dark mode (or whichever your system uses), and 12 languages: English, Ukrainian, Chinese, Hindi, Spanish, Arabic, French, Bengali, Portuguese, Russian, Indonesian and German. The browser remembers your choice.
+- The same readings are available as JSON at `/api` and `/api/history?range=24h` (or `1h`, `7d`, `30d`).
+- The machine and the numbers in the pictures are made up.
 
-The same readings are available as JSON at `/api` and `/api/history?range=24h` (or `1h`, `7d`, `30d`).
+## Questions and bugs
 
-## Remove
+This is a hobby project. Bug reports are welcome in the issues, but I can't promise a reply or a fix. Please include the output of `journalctl -u allswell -n 50` and the model of the machine.
 
-```bash
-sudo bash uninstall.sh
-```
-
-This also deletes the settings, the alert tokens and the history.
-
-## Tests
+To run the tests:
 
 ```bash
 python3 -m unittest discover -s tests
 node --test tests/*.test.mjs
 python3 tests/check_contrast.py
 ```
-
-## Questions and bugs
-
-This is a hobby project. Bug reports are welcome in the issues, but I can't promise a reply or a fix. Please include the output of `journalctl -u allswell -n 50` and the model of the machine.
 
 ## Licence
 

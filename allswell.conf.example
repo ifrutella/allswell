@@ -1,7 +1,7 @@
-# Settings of allswell, /etc/allswell.conf. Every line is optional: what is not here allswell finds by itself.
+# Settings of allswell, /etc/allswell.conf. Every line is optional: allswell finds what you leave out.
 # After a change: sudo systemctl restart allswell
 # A comment starts with # at the start of a line or after a space. The channels of the alerts are in
-# /etc/allswell-alerts.conf, because this file is readable by everybody.
+# /etc/allswell-alerts.conf, because anyone on the machine can read this file.
 
 [allswell]
 # the name in the messages and on the page (default: the host name)
@@ -20,11 +20,11 @@
 #usb = sda
 
 [alerts]
-# CPU temperature from this, °C
+# alert when the CPU is this hot, °C
 #temp = 80
-# available RAM below this, MB
+# alert when less RAM than this is available, MB
 #ram = 100
-# a disk filled from this, %
+# alert when a disk is this full, %
 #disk = 90
 
 # Checks: a section per check, "kind name". They run every 5 minutes, every minute while one fails.
