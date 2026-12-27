@@ -410,6 +410,8 @@ class Settings(unittest.TestCase):
                 ("[http example.net]", "[http  example.org]", "two sections"),
                 ("mounts = / /mnt/usb", "mounts = / /home/pi/usb", "cannot see files under /home"),
                 ("language = uk", "language = de", "must be en or uk"),
+                ("[alerts]", "[page]\nstyle = pink\n[alerts]", "[page] style = pink: must be term, paper, display, recorder or mono"),
+                ("[alerts]", "[page]\nblocks = cpu ram\n[alerts]", "[page] blocks = cpu ram: must be cpu, temp, "),
                 ("name = Pi", "name = <b>", "one line without"),
                 ("ram = 100", "ram", "parsing errors")]:
             with self.subTest(new=new), self.assertRaises(pm.ConfigError) as e:
@@ -425,6 +427,7 @@ class Settings(unittest.TestCase):
             self.assertEqual((c.name, c.language, c.page_language, c.services, c.mounts, c.checks),
                              (None, "en", "", [], None, []))
             self.assertEqual(c.limits, {"temp": 80, "ram": 100, "disk": 90})
+            self.assertEqual(c.page, {"style": "", "mode": "", "colour": "", "blocks": ""})
         c = self.load("[allswell]\ninterface = wlan0\n[alerts]\ndisk = 95\n")
         self.assertEqual((c.interface, c.disk, c.limits), ("wlan0", None, {"temp": 80, "ram": 100, "disk": 95}))
 
@@ -969,6 +972,23 @@ class HttpTest(unittest.TestCase):
         self.assertIn("<title>Pi</title>", body)
         self.assertIn('data-language="uk"', body)
         self.assertNotIn("{", body)
+
+    def test_look_of_the_page(self):
+        conf = types.SimpleNamespace(**{**vars(CONF), "page": {"style": "mono", "mode": "", "colour": "own", "blocks": "temp cpu"}})
+        self.mon.conf = conf
+        http = pm.Http("127.0.0.1:0", self.mon, os.path.join(HERE, "..", "static"), self.sel)
+        self.addCleanup(http.sock.close)
+        self.assertIn('data-page-style="mono" data-page-mode="" data-page-colour="own" data-page-blocks="temp cpu"',
+                      http.static["/"][1].decode())
+
+    def test_the_settings_and_the_page_have_the_same_choices(self):
+        page = {name: self.http.static[path][1].decode() for name, path in (("index.html", "/"), ("theme.js", "/theme.js"))}
+        self.assertEqual(tuple(re.findall(r'<article class="tile[^"]*" id="t-(\w+)"', page["index.html"])), pm.BLOCKS)
+        for key in ("style", "mode", "colour"):
+            words = re.findall(r"\w+", re.search(key + r": \[(.*?)\]", page["theme.js"])[1])
+            self.assertEqual(re.findall(f'name="{key}" value="(\\w+)"', page["index.html"]), words)
+            for word in words:
+                self.assertEqual(pm.SCHEMA["page"][key](word), word)
 
     def test_font_is_served_as_is(self):
         status, h, body = self.get("GET /JetBrainsMono-Regular.woff2 HTTP/1.1", "Accept-Encoding: gzip")

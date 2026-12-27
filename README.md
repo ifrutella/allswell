@@ -91,7 +91,10 @@ allswell can't tell you that the whole machine is down, because it runs on that 
 ## Good to know
 
 - To spare the SD card, the history stays in memory and is saved once an hour, to a file of less than 100 KB. A power cut can cost you up to an hour of charts.
-- The gear button has two styles (Terminal and Paper), a light and a dark mode (or whichever your system uses), and 12 languages: English, Ukrainian, Chinese, Hindi, Spanish, Arabic, French, Bengali, Portuguese, Russian, Indonesian and German. The browser remembers your choice.
+- The gear button has five styles: Terminal, Paper, Display (the digits of a meter), Recorder (graph paper) and Black and white. Each has a light and a dark mode, or follows your system. Terminal and Paper also come in four other colours.
+- "Arrange blocks" in the same dialog lets you drag the charts into another order and hide the ones you don't need. If the temperature or the memory is hidden, it comes back while there is an alert about it.
+- Each browser remembers its own look. To get the same one everywhere, copy the lines at the bottom of the dialog into `/etc/allswell.conf`.
+- The page has 12 languages: English, Ukrainian, Chinese, Hindi, Spanish, Arabic, French, Bengali, Portuguese, Russian, Indonesian and German.
 - The same readings are available as JSON at `/api` and `/api/history?range=24h` (or `1h`, `7d`, `30d`).
 - The machine and the numbers in the pictures are made up.
 
@@ -109,4 +112,4 @@ python3 tests/check_contrast.py
 
 ## Licence
 
-[MIT](LICENSE). The page includes [uPlot](https://github.com/leeoniya/uPlot) (MIT) and the fonts [Manrope](https://github.com/googlefonts/manrope) and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (SIL Open Font License 1.1); their licences are next to them in `static/`.
+[MIT](LICENSE). The page includes [uPlot](https://github.com/leeoniya/uPlot) (MIT) and the fonts [Manrope](https://github.com/googlefonts/manrope), [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), [Literata](https://github.com/googlefonts/literata) and [Sofia Sans Condensed](https://github.com/lettersoup/Sofia-Sans) (SIL Open Font License 1.1); their licences are next to them in `static/`.

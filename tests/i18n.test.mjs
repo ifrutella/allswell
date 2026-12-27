@@ -11,7 +11,7 @@ const ctx = {};
 vm.runInNewContext(read("i18n.js"), ctx);
 const I18N = ctx.allswellI18n, uk = I18N.uk;
 const holes = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(",");
-const app = read("app.js"), html = read("index.html");
+const app = read("app.js") + read("arrange.js"), html = read("index.html");
 
 test("12 languages, Ukrainian first", () => {
   assert.deepEqual(Object.keys(I18N), ["uk", "en", "zh", "hi", "es", "ar", "fr", "bn", "pt", "ru", "id", "de"]);
@@ -47,8 +47,8 @@ test("every key the page asks for exists, and every key is used", () => {
 });
 
 test("the page opens in the language of the settings, else of the browser, else in English", () => {
-  const opens = (setting, browser, chosen = null) => {
-    const root = { dataset: { language: setting } };
+  const opens = (setting, browser, chosen = null, page = {}) => {
+    const root = { dataset: { language: setting, ...page } };
     vm.runInNewContext(read("theme.js"), { allswellI18n: I18N, window: ctx, navigator: { languages: browser }, Event: class {},
       matchMedia: () => ({ addEventListener() {} }), localStorage: { getItem: (k) => (k === "allswell-lang" ? chosen : null) },
       document: { documentElement: root, dispatchEvent() {} } });
@@ -58,4 +58,6 @@ test("the page opens in the language of the settings, else of the browser, else 
   assert.equal(opens("uk", ["de-DE"], "fr"), "fr-FR term");
   assert.equal(opens("", ["nb-NO", "de-AT", "en"]), "de-DE term");
   assert.equal(opens("", ["nb-NO"]), "en-GB term");
+  assert.equal(opens("", ["en"], null, { pageStyle: "mono" }), "en-GB mono");
+  assert.equal(opens("", ["en"], null, { pageStyle: "{style}" }), "en-GB term");
 });

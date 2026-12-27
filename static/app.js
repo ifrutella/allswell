@@ -151,6 +151,11 @@ function renderEvents(a, active) {
   more.querySelector("summary").textContent = tr("ev_older", { n: fmt(a.events.length - shown) });
 }
 
+// How many tiles share the rows: style.css sets four of them two by two
+function countTiles() {
+  $(".panel").dataset.tiles = [...document.querySelectorAll(".tile:not(.wide)")].filter((t) => t.offsetParent).length;
+}
+
 function render(a) {
   const p = a.point, lim = a.limits;
   const thr = a.throttled ?? 0, now = thr & 0xf, past = (thr >> 16) & 0xf;
@@ -158,7 +163,7 @@ function render(a) {
   // No data, no tile
   for (const [id, on] of Object.entries({ "s-power": a.has.power, "s-services": a.has.services, "t-temp": a.has.temp,
     "t-fan": a.has.fan, "t-net": a.interface, "t-disk": a.disk, "t-days": a.disk })) document.getElementById(id).hidden = !on;
-  $(".panel").dataset.tiles = document.querySelectorAll(".tile:not(.wide, [hidden])").length;
+  countTiles();
   $("#t-days h2").textContent = trDisk("days");
   const today = days.at(-1), yesterday = days.at(-2);
 
@@ -461,21 +466,27 @@ new ResizeObserver(() => {
   for (const [id, ch] of Object.entries(charts)) ch.setSize({ width: plotWidth(document.getElementById(id)), height: HEIGHT });
 }).observe($(".panel"));
 
-// Settings: style, mode and language apply at once (theme.js keeps them); Escape or the button closes.
+// Settings: every choice applies at once (theme.js keeps it); Escape or the button closes.
 setLang();
 $("#lang").replaceChildren(...Object.entries(allswellI18n).map(([code, d]) => el("option", d._name, { value: code, lang: d._locale })));
 const dialog = $("#settings"), opener = $("#open-settings");
-opener.addEventListener("click", () => {
-  const s = allswellSettings.get();
+function fillSettings() {
+  const s = allswellSettings.get(), { mode } = document.documentElement.dataset;
   dialog.querySelectorAll("input").forEach((i) => (i.checked = i.value === s[i.name]));
   $("#lang").value = s.lang;
-  dialog.showModal();
-});
+  dialog.querySelectorAll(".peek, .swatch").forEach((e) => (e.dataset.mode = mode));
+  dialog.querySelectorAll(".peek").forEach((e) => (e.dataset.colour = s.colour));
+  $("#same").textContent = ["[page]", `style = ${s.style}`, `mode = ${s.mode}`, s.colour !== "own" && `colour = ${s.colour}`,
+    s.blocks && `blocks = ${s.blocks}`].filter(Boolean).join("\n");
+}
+opener.addEventListener("click", () => { fillSettings(); dialog.showModal(); });
 dialog.addEventListener("change", (e) => allswellSettings.set(e.target.name, e.target.value));
+$("#reset").addEventListener("click", () => allswellSettings.reset("style", "mode", "colour", "blocks", "lang"));
 dialog.addEventListener("close", () => opener.focus());
 document.addEventListener("allswell-theme", () => {      // theme.js: the theme or the language changed
   if (allswellSettings.get().lang !== lang) { setLang(); tick(); }
-  drawAll();
+  if (dialog.open) fillSettings();
+  if (!document.body.hasAttribute("data-arrange")) drawAll();
 });
 document.fonts?.ready.then(drawAll);    // axis labels use Fixel once it has loaded
 

@@ -19,6 +19,18 @@
 #disk = mmcblk0
 #usb = sda
 
+# The look of the page in browsers where you have not changed it yourself (with the gear button).
+# At the bottom of that dialog are these lines for the look you see, ready to copy
+[page]
+# term, paper, display, recorder or mono (black and white)
+#style = term
+# light, dark or auto: as the system of the phone or computer has it
+#mode = auto
+# for term and paper: own (the style's), green, blue, violet or rose
+#colour = own
+# the blocks to show, in this order; one that is not named is hidden
+#blocks = cpu temp mem disk net fan days events
+
 [alerts]
 # alert when the CPU is this hot, °C
 #temp = 80

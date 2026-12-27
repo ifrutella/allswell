@@ -230,6 +230,10 @@ def pattern(regex, hint):
     return parse
 
 
+def one_of(*words):
+    return pattern("|".join(words), ", ".join(words[:-1]) + " or " + words[-1])
+
+
 def several(parse):
     return lambda text: [parse(word) for word in text.split()]
 
@@ -268,11 +272,14 @@ def address(text):
 
 
 NAME = pattern(r"[\w.@:-]+", "one name")
+BLOCKS = ("cpu", "temp", "mem", "disk", "net", "fan", "days", "events")      # the ids in static/index.html without t-
 SCHEMA = {          # section, or kind of check: {option: parser of its value}
     "allswell": {"name": pattern(r"[^<>&\n]{1,60}", "one line without < > &"),
-              "language": pattern("|".join(TEXTS), " or ".join(TEXTS)),
+              "language": one_of(*TEXTS),
               "services": several(NAME), "mounts": several(visible),
               "interface": NAME, "disk": NAME, "usb": NAME},
+    "page": {"style": one_of("term", "paper", "display", "recorder", "mono"), "mode": one_of("auto", "light", "dark"),
+             "colour": one_of("own", "green", "blue", "violet", "rose"), "blocks": several(one_of(*BLOCKS))},
     "alerts": {"temp": number(1, 120), "ram": number(1, 1000000), "disk": number(1, 100)},
     "file": {"path": visible, "max_age": age, "min": number(), "max": number(), "unit": str},
     "dns": {"server": address, "ask": pattern(r"([\w-]{1,63}\.)*[\w-]{1,63}", "a domain name")},
@@ -285,7 +292,8 @@ LIMITS = {"temp": 80, "ram": 100, "disk": 90}
 
 def load_config(path):
     """The settings: .name, .language (of the messages), .page_language ("": the browser's), .services, .mounts,
-    .interface, .disk, .usb, .limits {temp, ram, disk} and .checks [{kind, name, ...}]; without a file (path None)
+    .interface, .disk, .usb, .limits {temp, ram, disk}, .page {style, mode, colour, blocks: words for the page,
+    "" for its own choice} and .checks [{kind, name, ...}]; without a file (path None)
     or a line in it, the default or None: discover() finds the rest. ConfigError says in one line what is wrong and where."""
     ini = configparser.ConfigParser(interpolation=None, default_section="", inline_comment_prefixes=("#",))
     try:
@@ -299,7 +307,7 @@ def load_config(path):
         kind, _, name = section.partition(" ")
         name, opts = name.strip(), {}
         if kind not in SCHEMA or (kind in CHECK_FAILS) != bool(name):
-            raise ConfigError(f"{path}: [{section}]: no such section; there are [allswell], [alerts], "
+            raise ConfigError(f"{path}: [{section}]: no such section; there are [allswell], [page], [alerts], "
                               "[file NAME], [dns NAME] and [http NAME]")
         for key, text in ini[section].items():
             if key not in SCHEMA[kind]:
@@ -323,7 +331,9 @@ def load_config(path):
             checks.append({"kind": kind, "name": name, **opts})
     own = dict.fromkeys(SCHEMA["allswell"]) | {"services": [], **found.get(("allswell", ""), {})}
     own.update(page_language=own["language"] or "", language=own["language"] or "en")
-    return types.SimpleNamespace(**own, limits={**LIMITS, **found.get(("alerts", ""), {})}, checks=checks)
+    page = dict.fromkeys(SCHEMA["page"], "") | found.get(("page", ""), {})
+    page["blocks"] = " ".join(page["blocks"])
+    return types.SimpleNamespace(**own, page=page, limits={**LIMITS, **found.get(("alerts", ""), {})}, checks=checks)
 
 
 def discover(conf):
@@ -986,8 +996,9 @@ class Http:
                     body = f.read()
                 path = "/" if name == "index.html" else "/" + name
                 if path == "/":
-                    body = body.replace(b"{host}", monitor.conf.name.encode()).replace(
-                        b"{language}", monitor.conf.page_language.encode())
+                    for key, text in {"host": monitor.conf.name, "language": monitor.conf.page_language,
+                                      **monitor.conf.page}.items():
+                        body = body.replace(b"{%s}" % key.encode(), text.encode())
                 self.static[path] = (ctype, body, f"{zlib.crc32(body):08x}-{len(body)}")
         sel.register(self.sock, selectors.EVENT_READ, self.accept)
 

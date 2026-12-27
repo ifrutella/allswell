@@ -1,8 +1,14 @@
-/* allswell: two styles, each with a light and a dark palette, on one layout. theme.js sets
-   <html data-style="term|paper" data-mode="light|dark"> from the settings dialog.
+/* allswell: five styles, each with a light and a dark palette, on one layout. theme.js sets
+   <html data-style="term|paper|display|recorder|mono" data-mode="light|dark" data-colour="own|green|...">
+   from the settings dialog or /etc/allswell.conf.
    term  - like btop: JetBrains Mono, amber values, green secondary lines, thin boxes
            with the title set into the top line, dense.
    paper - calm: Manrope, large numerals, one copper accent, generous spacing.
+   display - the display of a meter: seven-segment digits with the unlit segments behind them; the
+           light mode is a liquid crystal, the dark one a glowing tube.
+   recorder - one sheet of a chart recorder: Sofia Sans Condensed on millimetre paper; dark, a blueprint.
+   mono - black and white, for electronic paper and for eyes that mix up colours: Literata, and
+           weight, underline and shape in place of colour.
    Each @font-face downloads only when text in its family is drawn, so a page loads
    only the active style's font. Every text colour is at least 4.5:1 and every chart
    line at least 3:1 against the surfaces it sits on (tests/check_contrast.py). */
@@ -11,6 +17,13 @@
 @font-face { font-family: "JetBrains Mono"; src: url(JetBrainsMono-Bold.woff2) format("woff2"); font-weight: 700; font-display: swap; }
 @font-face { font-family: "Manrope"; src: url(Manrope-Regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
 @font-face { font-family: "Manrope"; src: url(Manrope-Medium.woff2) format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Sofia Sans Condensed"; src: url(SofiaSansCondensed-Regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Sofia Sans Condensed"; src: url(SofiaSansCondensed-Bold.woff2) format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "Literata"; src: url(Literata-Regular.woff2) format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Literata"; src: url(Literata-SemiBold.woff2) format("woff2"); font-weight: 600; font-display: swap; }
+/* Digits, comma, point and minus only, drawn for allswell. A colour font: the unlit segments come from its palette, 1 for dark */
+@font-face { font-family: "Segments"; src: url(Segments.woff2) format("woff2"); font-display: swap; unicode-range: U+20, U+2C-2E, U+30-39, U+A0, U+202F, U+2014, U+2212; }
+@font-palette-values --unlit-dark { font-family: "Segments"; base-palette: 1; }
 
 /* ---- Palettes ------------------------------------------------------------------------ */
 [data-style="term"][data-mode="dark"] {
@@ -79,6 +92,103 @@
   --warn: #e3a54a;
   --bad: #f08a80;
 }
+
+[data-style="display"][data-mode="light"] {
+  color-scheme: light;
+  --page: #dcdedb;
+  --panel: #c3cdb4;
+  --ink: #1c2417;
+  --ink-2: #434d3b;
+  --note: var(--ink-2);
+  --value: #161d11;
+  --rule: #a5b094;
+  --track: #b2bda1;
+  --series-1: #1f2a18;
+  --series-2: #1d5a86;
+  --good: #24501f;
+  --warn: #713400;
+  --bad: #8e1414;
+}
+[data-style="display"][data-mode="dark"] {
+  color-scheme: dark;
+  --page: #1a1c1e;
+  --panel: #06110f;
+  --ink: #d5dedb;
+  --ink-2: #92a19c;
+  --note: var(--ink-2);
+  --value: #6ff2d0;
+  --rule: #17322c;
+  --track: #17322c;
+  --series-1: #4fd9b6;
+  --series-2: #f0a35c;
+  --good: #6ff2d0;
+  --warn: #ffb454;
+  --bad: #ff8071;
+}
+[data-style="recorder"][data-mode="light"] {
+  color-scheme: light;
+  --page: #ffffff;
+  --panel: #ffffff;
+  --ink: #14234f;
+  --ink-2: #4d5878;
+  --note: var(--ink-2);
+  --value: #14234f;
+  --rule: #e59b6a;
+  --minor: #fbe7d9;
+  --major: #f3c9ab;
+  --track: #fbe7d9;
+  --series-1: #1b46b4;
+  --series-2: #a0246e;
+  --good: #1f6335;
+  --warn: #8a3c05;
+  --bad: #a8101a;
+}
+[data-style="recorder"][data-mode="dark"] {
+  color-scheme: dark;
+  --page: #12335f;
+  --panel: #12335f;
+  --ink: #f0f5ff;
+  --ink-2: #b4c6e2;
+  --note: var(--ink-2);
+  --value: #ffffff;
+  --rule: #6f93c4;
+  --minor: #1a3d6d;
+  --major: #27508a;
+  --track: #27508a;
+  --series-1: #ffffff;
+  --series-2: #ffcf70;
+  --good: #a5ebba;
+  --warn: #ffcf70;
+  --bad: #ffb0a6;
+}
+[data-style="mono"][data-mode="light"] {
+  color-scheme: light;
+  --page: #ffffff;
+  --ink: #000000;
+  --ink-2: #3d3d3d;
+  --rule: #b0b0b0;
+  --track: #e4e4e4;
+}
+[data-style="mono"][data-mode="dark"] {
+  color-scheme: dark;
+  --page: #000000;
+  --ink: #ffffff;
+  --ink-2: #c4c4c4;
+  --rule: #5a5a5a;
+  --track: #333333;
+}
+
+/* A colour of one's own in term and paper: of the values and the first line (--a), of the second line (--b) */
+[data-mode="light"][data-colour="green"]  { --a: #2f6b2c; --b: #a2470c; }
+[data-mode="light"][data-colour="blue"]   { --a: #1f5f9e; --b: #a2470c; }
+[data-mode="light"][data-colour="violet"] { --a: #7440a0; --b: #1f6e62; }
+[data-mode="light"][data-colour="rose"]   { --a: #a3305f; --b: #1f5f9e; }
+[data-mode="dark"][data-colour="green"]   { --a: #7fc65c; --b: #e0a04a; }
+[data-mode="dark"][data-colour="blue"]    { --a: #6bb3ec; --b: #e0a04a; }
+[data-mode="dark"][data-colour="violet"]  { --a: #c09af0; --b: #6fc7b4; }
+[data-mode="dark"][data-colour="rose"]    { --a: #f08fb2; --b: #6bb3ec; }
+[data-colour]:is([data-style="term"], [data-style="paper"]):not([data-colour="own"]) { --series-1: var(--a); --series-2: var(--b); }
+[data-style="term"][data-colour]:not([data-colour="own"]) { --value: var(--a); }
 
 /* ---- Styles ---------------------------------------------------------------------------- */
 :root, [data-style="paper"] {
@@ -221,7 +331,6 @@ main {
 #settings form { display: grid; gap: 1rem; margin-block-start: 1rem; }
 .choice { margin: 0; padding: 0; border: 0; display: flex; flex-wrap: wrap; gap: 0.25rem; }
 .choice legend { padding: 0 0 0.35rem; font-size: 0.875rem; color: var(--ink-2); }
-#settings .text-button { justify-self: end; margin-block-start: 0.25rem; }
 #settings .lang { display: grid; gap: 0.35rem; justify-items: start; }
 #settings .lang label { font-size: 0.875rem; color: var(--ink-2); }
 #settings select {
@@ -235,7 +344,41 @@ main {
   font-size: 0.9375rem;
 }
 #settings select:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
-/* theme.js: a language other than Ukrainian waits for app.js to translate the page */
+
+/* The styles to choose from, each drawn in its own font and colours (app.js gives the mode and the colour) */
+#settings .looks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.4rem; }
+#settings .looks label { display: grid; align-content: start; justify-items: center; gap: 0.35rem; padding: 0.4rem 0.3rem 0.5rem; text-align: center; line-height: 1.2; }
+#settings #colours label { padding-inline: 0.6rem; }
+#settings .looks label:has(input:checked) { background: var(--track); color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
+.peek.peek {
+  display: block;
+  inline-size: 100%;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--value);
+  font-family: var(--text);
+  font-size: 1.25rem;
+  line-height: 1.15;
+}
+.peek[data-style="recorder"] b { font-size: 1.1em; line-height: 1; }
+.peek b { font-weight: var(--num-weight); }
+.peek[data-style="display"] b { font-family: "Segments"; font-weight: 400; }
+.peek[data-style="display"][data-mode="dark"] b { font-palette: --unlit-dark; }
+.peek svg { display: block; inline-size: 100%; block-size: 1rem; fill: none; stroke: var(--series-1); stroke-width: 1.5; }
+.swatch { inline-size: 0.8em; block-size: 0.8em; margin-inline-end: 0.45em; border-radius: 50%; background: var(--a); box-shadow: 0 0 0 2px var(--panel); }
+html:not([data-style="term"], [data-style="paper"]) #colours { display: none; }
+#settings { max-block-size: calc(100dvh - 2rem); overflow: auto; }
+#open-arrange { justify-self: start; }
+.row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem; }
+.same { font-size: 0.875rem; color: var(--ink-2); }
+.same summary { min-block-size: var(--target); padding-block: 0.2rem; cursor: pointer; }
+.same summary:hover { color: var(--ink); }
+.same summary:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
+.same pre { margin: 0.5rem 0 0; padding: 0.5rem 0.75rem; border-radius: var(--radius); background: var(--track); color: var(--ink); font: 0.8125rem/1.5 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; -webkit-user-select: all; user-select: all; }
+
+/* theme.js: a language other than English waits for app.js to translate the page */
 html[data-i18n="pending"] body { visibility: hidden; }
 
 /* ---- Status strip ------------------------------------------------------------------ */
@@ -333,6 +476,118 @@ html[data-i18n="pending"] body { visibility: hidden; }
 #t-events summary { inline-size: fit-content; min-block-size: var(--target); padding-block: 0.25rem; font-size: 0.875rem; color: var(--ink-2); cursor: pointer; }
 #t-events summary:hover { color: var(--ink); }
 #t-events summary:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
+
+
+/* ---- What display, recorder and mono do differently ----------------------------------- */
+[data-style="display"] {
+  --border: 1px solid var(--rule); --text: "Manrope", system-ui, sans-serif; --num-weight: 500; --label-weight: 500;
+  --value-size: clamp(2.5rem, 2.1rem + 1.2vw, 3.125rem); --radius: 6px; --gap: 0.75rem; --pad: 1rem 1.25rem 0.875rem; --plot-gap: 0.5rem;
+}
+[data-style="display"] .value { font-family: "Segments", var(--text); font-weight: 400; letter-spacing: 0; margin-block: 0.45rem 0.35rem; line-height: 1; }
+[data-style="display"][data-mode="dark"] .value { font-palette: --unlit-dark; text-shadow: 0 0 0.35em color-mix(in srgb, var(--value) 35%, transparent); }
+[data-style="display"] .value small { font-family: var(--text); margin-inline-start: 0.2em; text-shadow: none; }
+[data-style="display"] .tile { box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.16); }
+[data-style="display"] .tile h2 { color: var(--ink); }
+
+/* recorder: the paper runs under all tiles without a gap */
+[data-style="recorder"] {
+  --border: 1px solid var(--rule); --text: "Sofia Sans Condensed", "Arial Narrow", sans-serif; --num-weight: 700; --label-weight: 400;
+  --value-size: clamp(2.25rem, 1.9rem + 1.2vw, 3rem); --radius: 0px; --gap: 0px; --pad: 1rem 1.25rem 0.75rem; --plot-gap: 0.5rem;
+  font-size: 106.25%;
+}
+[data-style="recorder"] .panel { border-block-start: 1px solid var(--rule); border-inline-start: 1px solid var(--rule);
+  background-image: linear-gradient(var(--major) 1px, transparent 1px), linear-gradient(90deg, var(--major) 1px, transparent 1px),
+    linear-gradient(var(--minor) 1px, transparent 1px), linear-gradient(90deg, var(--minor) 1px, transparent 1px);
+  background-size: 40px 40px, 40px 40px, 8px 8px, 8px 8px; }
+[data-style="recorder"] .tile { background: none; border-block-start: 0; border-inline-start: 0; }
+[data-style="recorder"] .plot:empty { background: none; }
+[data-style="recorder"] .seg, [data-style="recorder"] .text-button { border-radius: 0; }
+
+/* mono: no colour to rely on, so trouble is underlined, framed or set on black */
+[data-style="mono"] {
+  --panel: var(--page); --note: var(--ink-2); --value: var(--ink); --series-1: var(--ink); --series-2: var(--ink); --good: var(--ink); --warn: var(--ink); --bad: var(--ink);
+  --border: 1px solid var(--rule); --text: "Literata", Georgia, serif; --num-weight: 600; --label-weight: 600;
+  --value-size: clamp(2.25rem, 1.8rem + 1.2vw, 2.875rem); --radius: 0px; --gap: 0 2.5rem; --pad: 1rem 0 1rem; --plot-gap: 0.75rem;
+}
+[data-style="mono"] .tile { border: 0; border-block-start: 2px solid var(--ink); }
+[data-style="mono"] .cell h2, [data-style="mono"] .tile h2 { color: var(--ink); }
+[data-style="mono"] :is(.seg label, .choice label):has(input:checked) { background: var(--ink); color: var(--page); }
+[data-style="mono"] :is(.seg, .text-button) { border-color: var(--ink); border-radius: 0; }
+[data-style="mono"] :is(.services li[data-state="bad"], .disks li[data-state="bad"] .line, .events li[data-state="bad"] .what, #s-power:is([data-state="warn"], [data-state="bad"]) .state) { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+[data-style="mono"] .tile[data-state="bad"] { outline: 4px solid var(--ink); outline-offset: 6px; }
+[data-style="mono"] .badge { padding-inline: 0.4em; background: var(--ink); color: var(--page) !important; }
+[data-style="mono"] .badge:empty { display: none; }
+[data-style="mono"] .services li::before { font-family: system-ui, sans-serif; }
+[data-style="mono"] * { transition: none !important; }
+
+/* ---- Arranging the blocks (arrange.js): the tiles fold into cards on the same grid ----------- */
+.tile[data-off]:not([data-state="warn"], [data-state="bad"]), [data-arrange] .tile[data-off] { display: none; }   /* trouble shows a hidden tile */
+[data-arrange] :is(.top, .strip, footer) { display: none; }
+#arrange:not([hidden]) {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+  padding-block: 0.75rem;
+  background: var(--page);
+}
+#arrange-done { background: var(--ink); color: var(--page); }
+[data-arrange] .panel.panel { position: relative; gap: 0.5rem; border: 0; background: none; }
+.panel[data-slot]::before {      /* the place of the card being dragged; filled when it would go back there */
+  content: "";
+  position: absolute;
+  left: var(--slot-left);
+  top: var(--slot-top);
+  width: var(--slot-width);
+  height: var(--slot-height);
+  box-sizing: border-box;      /* `*` does not reach ::before */
+  border: 1px dashed var(--ink-2);
+  border-radius: var(--radius);
+}
+.panel[data-slot="home"]::before { border: 2px solid var(--ink); background: var(--track); }
+[data-arrange] .panel .tile, #shelf li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-block-size: 3.25rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  outline: 0;
+  background: var(--panel);
+  box-shadow: none;
+}
+[data-arrange] .panel .tile { cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
+[data-arrange] .panel .tile[hidden], [data-arrange] .panel .tile[data-off] { display: none; }
+[data-arrange] .tile > :not(header, .grip, .tools), [data-arrange] .tile .badge { display: none; }
+[data-arrange] .panel .tile header { flex: 1; min-inline-size: 0; margin: 0; }
+[data-arrange] .panel .tile h2 { color: var(--ink); }
+[data-arrange] .panel .tile h2::before, [data-arrange] .panel .tile h2::after { content: none; }
+.grip { flex: none; display: grid; place-items: center; inline-size: max(var(--target), 1.75rem); block-size: max(var(--target), 2rem); padding: 0; border: 0; border-radius: var(--radius); background: none; cursor: inherit; }
+.grip::before { content: ""; inline-size: 14px; block-size: 21px; background: radial-gradient(circle, var(--ink-2) 1.5px, transparent 2px) 0 0 / 7px 7px; }
+.tools { display: flex; gap: 0.25rem; }
+:is(.tools, #shelf) button { min-inline-size: max(var(--target), 2rem); min-block-size: max(var(--target), 2rem); padding: 0.2rem 0.6rem; border: var(--border); border-radius: var(--radius); background: none; color: var(--ink); font: inherit; font-size: 0.875rem; cursor: pointer; }
+:is(.tools, #shelf) button:hover { background: var(--track); }
+.tools button:disabled { color: var(--ink-2); opacity: 0.4; cursor: default; }
+.tile:not([data-picked]) :is(.earlier, .later) { display: none; }
+[data-arrange] .panel .tile[data-picked] { border-color: var(--ink-2); }
+:is(.grip, .tools button, #shelf button):focus-visible { outline: 2px solid var(--series-1); outline-offset: 1px; }
+[data-arrange] .panel .tile[data-drag] { z-index: 4; cursor: grabbing; border-color: var(--ink); box-shadow: 0 6px 18px rgb(0 0 0 / 0.35); }
+.tile[data-drop]::after { content: ""; position: absolute; z-index: 5; inset-block: 0; inline-size: 4px; border-radius: 2px; background: var(--ink); }
+.tile[data-drop="before"]::after { inset-inline-start: calc(-0.25rem - 3px); }
+.tile[data-drop="after"]::after { inset-inline-end: calc(-0.25rem - 3px); }
+.tile[data-drop^="line"]::after { inset-block: auto; inset-inline: 0; inline-size: auto; block-size: 4px; }
+.tile[data-drop="line-before"]::after { inset-block-start: calc(-0.25rem - 3px); }
+.tile[data-drop="line-after"]::after { inset-block-end: calc(-0.25rem - 3px); }
+#shelf { margin-block-start: 1.25rem; }
+#shelf h2 { font-size: 0.9375rem; font-weight: var(--label-weight); color: var(--ink-2); }
+#shelf ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: 0.5rem; margin-block-start: 0.5rem; }
+#shelf li { justify-content: space-between; padding-inline-start: 1rem; border-style: dashed; color: var(--ink-2); }
 
 .uplot { font-family: var(--text); }
 .u-legend { font-size: 0.8125rem; color: var(--ink-2); text-align: start; margin-block-start: 0.125rem; }
