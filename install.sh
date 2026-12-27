@@ -12,7 +12,7 @@ LIB=/usr/local/lib/allswell
 
 [ -d /run/systemd/system ] || { echo "allswell needs systemd"; exit 1; }
 command -v curl > /dev/null || { echo "allswell needs curl: sudo apt install curl"; exit 1; }
-python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2> /dev/null || { echo "allswell needs Python 3.11 or newer"; exit 1; }
+python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2> /dev/null || { echo "allswell needs Python 3.9 or newer"; exit 1; }
 
 echo "== settings"      # a mistake ends the script here, with the old allswell still running
 [ -e /etc/allswell.conf ] || install -m 644 "$HERE/allswell.conf.example" /etc/allswell.conf

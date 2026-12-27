@@ -17,7 +17,7 @@ It watches:
 
 ## Install
 
-You need systemd, curl and Python 3.11 or newer. Debian and Raspberry Pi OS have that Python since version 12.
+You need systemd, curl and Python 3.9 or newer. Debian 11, Raspberry Pi OS 11, Ubuntu 22.04 and anything later have that.
 
 ```bash
 git clone https://github.com/ifrutella/allswell.git
@@ -29,7 +29,7 @@ The script prints the address of the page, `http://<address of the machine>:8090
 
 To update, run `git pull` and `sudo bash install.sh` again. Your settings and the history stay. `sudo bash uninstall.sh` removes everything, including the settings, the alert tokens and the history.
 
-Mine runs on Debian 13. I also tested installing and removing it on clean virtual machines with Debian 12, Debian 13 and Ubuntu 24.04.
+Mine runs on Debian 13. I also tested installing and removing it on clean installs of Debian 11, 12 and 13 and Ubuntu 22.04 and 24.04.
 
 ## Keep it inside your network
 
