@@ -471,7 +471,8 @@ function daysChart(days) {
   const ts = days.map(([day]) => new Date(day + "T12:00").getTime() / 1000);
   opts.scales = { x: { time: true, auto: false, min: ts.at(-1) - 29.5 * 86400, max: ts.at(-1) + 43200 },
                   y: { range: (u, min, max) => [0, Math.max(1, max * 1.1)] } };
-  opts.axes[0].incrs = [86400, 2 * 86400, 7 * 86400];    // always whole days, the axis spans 30 of them
+  opts.axes[0].incrs = [86400, 2 * 86400, 7 * 86400, 14 * 86400];    // always whole days, the axis spans 30 of them
+  opts.axes[0].space = 76;
   opts.axes[0].values = (u, splits) => splits.map((s) => dayFmt.format(s * 1000));
   opts.series = [{ label: tr("c_day"), value: (u, s) => (s == null && !old ? tr("c_today") : dayFmt.format((s ?? ts.at(-1)) * 1000)) },
     { label: trDisk("s_sd"), stroke: color(1), fill: color(1), width: 0,
