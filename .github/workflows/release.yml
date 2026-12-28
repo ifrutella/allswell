@@ -1,0 +1,32 @@
+# A tag v1.2.3 makes a draft of a release with the package, the source and their checksums; publishing it is done by hand
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+  draft:
+    needs: tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag is the version of the program
+        run: test "$TAG" = "v$(python3 allswell --version | cut -d' ' -f2)"
+      - name: Files
+        run: |
+          bash deb/build.sh dist
+          git archive --prefix="allswell-${TAG#v}/" -o "dist/allswell-${TAG#v}.tar.gz" HEAD
+          cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - name: Notes, this version's part of CHANGELOG.md
+        run: |
+          awk -v v="## ${TAG#v}" '/^## / {on = index($0, v) == 1; next} on' CHANGELOG.md > notes.md
+          grep -q . notes.md
+      - run: gh release create "$TAG" --draft --verify-tag --title "allswell ${TAG#v}" --notes-file notes.md dist/*

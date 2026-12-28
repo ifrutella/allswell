@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -27,3 +28,17 @@ jobs:
           node-version: 24
       - run: node --test tests/*.test.mjs
       - run: python3 tests/check_contrast.py
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash deb/build.sh dist
+      - run: sudo apt-get install -y ./dist/*.deb
+      - name: The page answers and the program has readings
+        run: |
+          for _ in $(seq 15); do sleep 2; curl -fsS http://127.0.0.1:8090/api | grep '"disks"' && exit 0; done
+          journalctl -u allswell --no-pager; exit 1
+      - name: Purge leaves nothing
+        run: |
+          sudo apt-get purge -y allswell
+          test -z "$(ls -d /etc/allswell* /var/lib/allswell* /usr/lib/allswell 2> /dev/null)"

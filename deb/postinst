@@ -1,0 +1,37 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+    # An installation by install.sh: its unit in /etc would hide this one. The settings, the drop-ins and the history stay
+    if grep -qs '/usr/local/lib/allswell' /etc/systemd/system/allswell.service; then
+        rm -f /etc/systemd/system/allswell.service /etc/systemd/system/multi-user.target.wants/allswell.service
+    fi
+    if [ -f /usr/local/lib/allswell/allswell.py ]; then rm -rf /usr/local/lib/allswell; fi
+    if [ "$(readlink /usr/local/bin/allswell)" = /usr/local/lib/allswell/allswell.py ]; then rm -f /usr/local/bin/allswell; fi
+
+    [ -e /etc/allswell.conf ] || install -m 644 /usr/lib/allswell/allswell.conf.example /etc/allswell.conf
+    # Unless a drop-in of the unit takes the channels from another file
+    if [ ! -e /etc/allswell-alerts.conf ] && ! grep -qs '^LoadCredential=alerts:' /etc/systemd/system/allswell.service.d/*.conf; then
+        install -m 600 /usr/lib/allswell/allswell-alerts.conf.example /etc/allswell-alerts.conf
+    fi
+    install -d -m 755 /var/lib/allswell-checks
+    # Compiling at every start would leave 3.6 MB more in memory
+    python3 -m compileall -q /usr/lib/allswell/allswell.py
+fi
+if [ "$1" = configure ] || [ "$1" = abort-upgrade ] || [ "$1" = abort-deconfigure ] || [ "$1" = abort-remove ]; then
+    # as debhelper writes it, but always a restart: allswell may be running from install.sh
+    deb-systemd-helper unmask allswell.service > /dev/null || true
+    if deb-systemd-helper --quiet was-enabled allswell.service; then
+        deb-systemd-helper enable allswell.service > /dev/null || true
+    else
+        deb-systemd-helper update-state allswell.service > /dev/null || true
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl --system daemon-reload > /dev/null || true
+        if /usr/bin/allswell --check-config; then
+            systemctl reset-failed allswell.service 2> /dev/null || true
+            deb-systemd-invoke restart allswell.service > /dev/null || true
+        else
+            echo "allswell: correct /etc/allswell.conf, then: sudo systemctl restart allswell" >&2
+        fi
+    fi
+fi

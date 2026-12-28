@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload > /dev/null || true
+fi
+if [ "$1" = purge ]; then
+    rm -rf /etc/allswell.conf /etc/allswell-alerts.conf /etc/systemd/system/allswell.service.d \
+        /var/lib/allswell /var/lib/private/allswell /var/lib/allswell-checks
+    if [ -x /usr/bin/deb-systemd-helper ]; then
+        deb-systemd-helper purge allswell.service > /dev/null || true
+        deb-systemd-helper unmask allswell.service > /dev/null || true
+    fi
+    systemctl reset-failed allswell.service 2> /dev/null || true
+fi
