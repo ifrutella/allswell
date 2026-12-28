@@ -9,6 +9,7 @@
 - In the settings, "Done" is always in sight on a phone, and a tap outside closes them. "Default look" (it was "Reset") keeps your language and the order of the blocks.
 - The charts always cover the whole period you chose, even if allswell has been running for less.
 - Pointing at a chart no longer makes the page jump.
+- The page opens in the language of your browser. Before, `language` in the settings file, which is for the messages, decided for the page too. You can still choose another language on the page.
 - Clearer wording for the power status, a lost connection and out-of-date data, in all 12 languages.
 
 ## 1.0.0

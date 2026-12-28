@@ -55,7 +55,7 @@ test("the banner of the demo is written in every language", () => {
   for (const i of [0, 1, 3]) assert.ok(html.includes(`>${words.en[i]}<`), `banner.html does not say "${words.en[i]}"`);
 });
 
-test("the page opens in the language of the settings, else of the browser, else in English", () => {
+test("the page opens in the language of the browser, else of the settings, else in English", () => {
   const opens = (setting, browser, chosen = null, page = {}) => {
     const root = { dataset: { language: setting, ...page } };
     vm.runInNewContext(read("theme.js"), { allswellI18n: I18N, window: ctx, navigator: { languages: browser }, Event: class {},
@@ -63,7 +63,8 @@ test("the page opens in the language of the settings, else of the browser, else 
       document: { documentElement: root, dispatchEvent() {} } });
     return `${root.lang} ${root.dataset.style}`;
   };
-  assert.equal(opens("uk", ["de-DE"]), "uk-UA term");
+  assert.equal(opens("uk", ["de-DE"]), "de-DE term");
+  assert.equal(opens("uk", ["nb-NO"]), "uk-UA term");
   assert.equal(opens("uk", ["de-DE"], "fr"), "fr-FR term");
   assert.equal(opens("", ["nb-NO", "de-AT", "en"]), "de-DE term");
   assert.equal(opens("", ["nb-NO"]), "en-GB term");

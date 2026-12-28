@@ -319,7 +319,7 @@ LIMITS = {"temp": 80, "ram": 100, "disk": 90}
 
 
 def load_config(path):
-    """The settings: .name, .language (of the messages), .page_language ("": the browser's), .services, .mounts,
+    """The settings: .name, .language (of the messages), .page_language (when the page has none of the browser's), .services, .mounts,
     .interface, .disk, .usb, .listen, .hosts, .limits {temp, ram, disk}, .page {style, mode, colour, blocks: words for the page,
     "" for its own choice} and .checks [{kind, name, ...}]; without a file (path None)
     or a line in it, the default or None: discover() finds the rest. ConfigError says in one line what is wrong and where."""

@@ -2,7 +2,7 @@
 // Runs in <head> before the first paint: applies the style, the mode, the colour and the language (i18n.js,
 // loaded just before) chosen in the settings dialog, kept in localStorage; arrange.js does the same with the
 // blocks. What this browser has not chosen comes from the settings file (allswell fills in the data-page-…
-// of <html>), then from the list below; the language, from the browser too. A language other than English
+// of <html>), then from the list below; the language, from the browser before both. A language other than English
 // hides the page until app.js has put its text in place, so the English of index.html never flashes.
 // Auto follows the system's colour scheme, also when it changes while the page is open.
 // app.js redraws the charts on the "allswell-theme" event.
@@ -13,7 +13,7 @@
     colour: ["own", "green", "blue", "violet", "rose"], lang: Object.keys(allswellI18n) };
   const page = (key) => root.dataset["page" + key[0].toUpperCase() + key.slice(1)];
   const set = (key) => (CHOICES[key].includes(page(key)) ? page(key) : CHOICES[key][0]);
-  const first = { style: set("style"), mode: set("mode"), colour: set("colour"), lang: [root.dataset.language, ...navigator.languages.map((l) => l.split("-")[0]), "en"]
+  const first = { style: set("style"), mode: set("mode"), colour: set("colour"), lang: [...navigator.languages.map((l) => l.split("-")[0]), root.dataset.language, "en"]
     .find((l) => CHOICES.lang.includes(l)) };
   function get() {
     const s = {}, kept = (key) => { try { return localStorage.getItem("allswell-" + key); } catch { return null; } };
