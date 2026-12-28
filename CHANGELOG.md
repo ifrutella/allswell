@@ -1,11 +1,14 @@
 # Changes
 
-## Unreleased
+## 1.1.0
+
+You don't need to change your settings file.
 
 - You can choose °C or °F, network speed in bytes or bits, and a 24-hour or 12-hour clock. All three are in the settings under "Units and time format". Until you change them, the page uses °C, bytes and the 24-hour clock as before.
 - Alerts can use °F too. Add `temperature = F` under `[page]` in `/etc/allswell.conf`, and keep writing the limits there in °C. Alerts always use the 24-hour clock.
 - Large numbers move to a bigger unit by themselves. 17,000 kB/s is now shown as 16.6 MB/s, and 12,345 MB of free memory as 12.1 GB.
 - Each chart shows its unit next to the highest number on the scale.
+- On a phone, the chart of daily writes now has dates under it, and long style names fit in the settings.
 
 ## 1.0.1
 

@@ -46,7 +46,7 @@ import time
 import types
 import zlib
 
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 
 # ---- Alerts: one message when a condition starts, one when it clears --------
 #      (the limits of temperature, RAM and disks are in the settings file)
