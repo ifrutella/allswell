@@ -23,8 +23,8 @@ It watches:
 You need Debian 11, Raspberry Pi OS 11, Ubuntu 22.04 or anything later. Download the package and install it:
 
 ```bash
-wget https://github.com/ifrutella/allswell/releases/download/v1.0.0/allswell_1.0.0_all.deb
-sudo apt install ./allswell_1.0.0_all.deb
+wget https://github.com/ifrutella/allswell/releases/download/v1.0.1/allswell_1.0.1_all.deb
+sudo apt install ./allswell_1.0.1_all.deb
 ```
 
 Then open `http://<address of the machine>:8090/`. allswell finds the disks, the network interface and the sensors by itself, so you can start without any settings.

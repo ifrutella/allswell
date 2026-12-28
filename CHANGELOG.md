@@ -1,6 +1,8 @@
 # Changes
 
-## Unreleased
+## 1.0.1
+
+This version changes only the page. The checks, the messages and your settings file stay as they were.
 
 - When the server is off, the page says so within 20 seconds. Before, it could go on showing "All good" for more than a minute.
 - Without fresh data the page no longer looks live: the dots turn grey, and the charts show the time of the last reading.
