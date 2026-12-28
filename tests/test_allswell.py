@@ -73,25 +73,135 @@ class Parsers(unittest.TestCase):
     def test_throttled(self):
         self.assertEqual(pm.throttled(fixture("get_throttled")), 0)
 
-    def test_unit_states(self):
-        d = slice_dir({"nginx": "cgroup.events.populated", "unbound": "cgroup.events.empty"})
-        self.assertEqual(pm.unit_states(d, ("nginx", "unbound", "cloudflared")),
-                         {"nginx": "active", "unbound": "inactive", "cloudflared": "inactive"})
-        self.assertEqual(pm.unit_states(d + "/missing", ("nginx",)), {})
-
     def test_throttled_without_a_reading(self):
         self.assertIsNone(pm.throttled(None))
         self.assertIsNone(pm.throttled("VCHI initialization failed\n"))
 
 
-def slice_dir(units):
-    """A temporary system.slice: {unit: fixture name of its cgroup.events}."""
-    d = tempfile.mkdtemp()
-    for unit, name in units.items():
-        os.makedirs(f"{d}/{unit}.service")
-        with open(f"{d}/{unit}.service/cgroup.events", "w") as f:
-            f.write(fixture(name))
-    return d
+class Tree:
+    """A temporary folder that stands for / with the files of systemd and the kernel that allswell reads.
+    Laid out as measured in clean VMs with systemd 247 to 255 (2026-12-27)."""
+    SLICE, UNITS, ETC = "/sys/fs/cgroup/system.slice", "/run/systemd/units", "/etc/systemd/system"
+
+    def __init__(self, test):
+        self.root = tempfile.mkdtemp()
+        test.addCleanup(shutil.rmtree, self.root)
+        for d in (self.SLICE, self.UNITS, self.ETC):
+            os.makedirs(self.root + d)
+
+    def write(self, path, text):
+        os.makedirs(os.path.dirname(self.root + path), exist_ok=True)
+        with open(self.root + path, "w") as f:
+            f.write(text)
+
+    def link(self, path, target):
+        os.makedirs(os.path.dirname(self.root + path), exist_ok=True)
+        if os.path.islink(self.root + path):
+            os.unlink(self.root + path)
+        os.symlink(target, self.root + path)
+
+    def service(self, name, run=None, processes=None, slice=""):
+        """run: the id of its present run, None: not active; processes: does it have any, None: no cgroup"""
+        link, group = f"{self.root}{self.UNITS}/invocation:{name}.service", f"{self.SLICE}{slice}/{name}.service"
+        if run:
+            self.link(link[len(self.root):], run)
+        elif os.path.islink(link):
+            os.unlink(link)
+        if processes is None:
+            shutil.rmtree(self.root + group, ignore_errors=True)
+        else:
+            self.write(group + "/cgroup.events", fixture("cgroup.events." + ("populated" if processes else "empty")))
+
+
+class ServicesTest(unittest.TestCase):
+    def setUp(self):
+        self.t = Tree(self)
+
+    def states(self, *names):
+        return pm.Services(names, self.t.root).states()
+
+    def test_running_and_stopped(self):
+        self.t.service("nginx", "a1", True)
+        self.t.service("unbound", None, False)
+        self.assertEqual(self.states("nginx", "unbound", "cloudflared"),
+                         {"nginx": "active", "unbound": "inactive", "cloudflared": "inactive"})
+
+    def test_no_reading(self):
+        shutil.rmtree(self.t.root + Tree.SLICE)
+        self.assertEqual(self.states("nginx"), {})
+
+    def test_without_a_process(self):
+        """ufw, nfs-server: a oneshot with RemainAfterExit is active and has no cgroup."""
+        self.t.service("ufw", "a1")
+        self.assertEqual(self.states("ufw"), {"ufw": "active"})
+
+    def test_instance_in_its_own_slice(self):
+        self.t.service("wg-quick@wg0", None, True, slice="/system-wg\\x2dquick.slice")
+        self.t.service("getty@tty1", None, True, slice="/system-getty.slice")
+        self.assertEqual(self.states("wg-quick@wg0", "getty@tty1", "getty@tty2"),
+                         {"wg-quick@wg0": "active", "getty@tty1": "active", "getty@tty2": "inactive"})
+
+    def test_alias(self):
+        """sshd on Debian, mysql with MariaDB: another name of a unit is a link to its file."""
+        self.t.write("/usr/lib/systemd/system/ssh.service", "")
+        self.t.link("/etc/systemd/system/sshd.service", self.t.root + "/usr/lib/systemd/system/ssh.service")
+        self.t.link("/etc/systemd/system/gone.service", "/dev/null")
+        self.t.write("/opt/shop/prod.service", "")                       # systemctl link: keeps its own name
+        self.t.link("/etc/systemd/system/shop.service", self.t.root + "/opt/shop/prod.service")
+        self.t.service("ssh", "a1", True)
+        self.t.service("shop", "a2", True)
+        self.assertEqual(self.states("sshd", "gone", "shop"), {"sshd": "active", "gone": "inactive", "shop": "active"})
+
+    def test_waiting_for_its_socket(self):
+        """ssh on Ubuntu since 22.10: the first connection starts the service."""
+        os.makedirs(self.t.root + Tree.SLICE + "/ssh.socket")
+        self.assertEqual(self.states("ssh"), {"ssh": "active"})
+        # docker has a socket too, but is to be started by itself: then a listening socket excuses nothing
+        os.makedirs(self.t.root + Tree.SLICE + "/docker.socket")
+        self.t.link("/etc/systemd/system/multi-user.target.wants/docker.service", "/lib/systemd/system/docker.service")
+        self.assertEqual(self.states("docker"), {"docker": "inactive"})
+
+    def watch(self, *runs):
+        """The state at each check, with these ids of the run (None: found between two runs)."""
+        s, seen = pm.Services(["x"], self.t.root), []
+        for run in runs:
+            self.t.service("x", run, True if run else None)
+            seen.append(s.states()["x"])
+        return seen
+
+    def test_a_restart_is_no_trouble_a_loop_is(self):
+        up, down, loop = "active", "inactive", "restarting"
+        self.assertEqual(self.watch("a", "a", "b", "b"), [up] * 4)
+        self.assertEqual(self.watch("a", None, "b", "b"), [up, down, up, up])                 # one bad check: no alert
+        self.assertEqual(self.watch("a", "b", "c", "d", "e", "e"), [up, up, up, loop, loop, up])
+        self.assertEqual(self.watch("a", None, "b", None, "c"), [up, down, up, down, loop])
+
+
+class Sensor(unittest.TestCase):
+    """The names are from the kernel's documents (hwmon/coretemp, hwmon/k10temp, x86_pkg_temp_thermal.c); only cpu-thermal was seen."""
+
+    def found(self, zones=(), chips=()):
+        t = Tree(self)
+        for i, (kind, value) in enumerate(zones):
+            t.write(f"/sys/class/thermal/thermal_zone{i}/type", kind + "\n")
+            t.write(f"/sys/class/thermal/thermal_zone{i}/temp", value)
+        for i, (name, files) in enumerate(chips):
+            t.write(f"/sys/class/hwmon/hwmon{i}/name", name + "\n")
+            for f in files:
+                t.write(f"/sys/class/hwmon/hwmon{i}/{f}", "50000\n")
+        return pm.cpu_sensor(t.root)[len(t.root):]
+
+    def test_which_sensor_is_the_processors(self):
+        zone, chip = "/sys/class/thermal/thermal_zone{}/temp".format, "/sys/class/hwmon/hwmon{}/{}".format
+        board = ("acpitz", "27800\n")
+        nvme = ("nvme", ["temp1_input"])
+        self.assertEqual(self.found([("cpu-thermal", "53450\n")], [("cpu_thermal", ["temp1_input"])]), zone(0))         # Pi 5
+        self.assertEqual(self.found([board, ("pch_skylake", "40000\n"), ("x86_pkg_temp", "61000\n")]), zone(2))
+        self.assertEqual(self.found([board], [nvme, ("coretemp", ["temp3_input", "temp2_input", "temp2_max"])]), chip(1, "temp2_input"))
+        for name in ("k10temp", "zenpower"):
+            self.assertEqual(self.found([board], [nvme, (name, ["temp2_input", "temp1_input"])]), chip(1, "temp1_input"))
+        self.assertEqual(self.found([("soc-thermal", "40000\n")], [nvme]), zone(0))
+        self.assertEqual(self.found(), zone(0))
 
 
 def rec(cpu, temp):
@@ -225,12 +335,13 @@ class AlertsTest(unittest.TestCase):
         pm_run = pm.run
         pm.run = lambda argv: outputs.pop(0)
         self.addCleanup(setattr, pm, "run", pm_run)
-        all_up = {s: "cgroup.events.populated" for s in CONF.services}
-        down, up = slice_dir({**all_up, "pihole-FTL": "cgroup.events.empty"}), slice_dir(all_up)
-        self.addCleanup(setattr, pm, "SLICE", pm.SLICE)
-        for svc, thr in [(down, "throttled=0x50005\n"), (down, "throttled=0x50000\n"),
-                         (up, fixture("get_throttled")), (up, fixture("get_throttled"))]:
-            pm.SLICE = svc
+        t = Tree(self)
+        for s in CONF.services:
+            t.service(s, "a1", True)
+        m.services = pm.Services(CONF.services, t.root)
+        for run, thr in [(None, "throttled=0x50005\n"), (None, "throttled=0x50000\n"),
+                         *[("a2", fixture("get_throttled"))] * 3]:
+            t.service("pihole-FTL", run, bool(run))
             outputs.append(thr)
             m.check_status()
         self.assertEqual(sent, [
@@ -238,6 +349,20 @@ class AlertsTest(unittest.TestCase):
             "Pi: служба pihole-FTL не працює",
             "Pi: живлення і частота процесора знову в нормі, обмеження тривало 1 хв",
             "Pi: служба pihole-FTL знову працює, не працювала 1 хв"])
+
+    def test_a_service_that_fails_at_once_again_and_again(self):
+        """Now and then a check meets it alive for a moment: no message that it runs again."""
+        m, t, sent = pm.Monitor(tempfile.gettempdir(), True, CONF), Tree(self), []
+        m.alerts.send, m.services = sent.append, pm.Services(["x"], t.root)
+        with mock.patch.object(pm, "run", lambda argv: None):
+            for run in (None, "a", None, None, "b", None, "c", "d", None, "e", None, None):
+                t.service("x", run, True if run else None)
+                m.check_status()
+            self.assertEqual(sent, ["Pi: служба x не працює"])
+            for run in ("f", "f", "f"):
+                t.service("x", run, True)
+                m.check_status()
+        self.assertEqual([len(sent), sent[-1][:29]], [2, "Pi: служба x знову працює, не"])
 
     def test_short_power_dip(self):
         """A bit that came and went between two checks: one message per boot, also across a restart."""
@@ -256,7 +381,7 @@ class AlertsTest(unittest.TestCase):
                 m.check_status()
 
         with mock.patch.object(pm, "read", lambda path: boot[0] if path.endswith("boot_id") else "100.0 100" if path == "/proc/uptime" else None), \
-                mock.patch.object(pm, "unit_states", lambda *a: {}):
+                mock.patch.object(pm.Services, "states", lambda s: {}):
             m = monitor()
             for out in ("throttled=0x0\n", "throttled=0x10000\n", "throttled=0x10000\n"):
                 check(m, out)
@@ -277,7 +402,7 @@ class Faults(unittest.TestCase):
         self.files = {"/proc/stat": fixture("stat.1"), "/proc/diskstats": fixture("diskstats.1"),
                       NET + "rx_bytes": fixture("rx_bytes.1"), NET + "tx_bytes": fixture("tx_bytes.1"),
                       "/proc/meminfo": fixture("meminfo"), "/proc/loadavg": "0.1 0.1 0.1 1/100 1",
-                      "/proc/uptime": "1000.5 1000", pm.THERMAL: "90000\n",
+                      "/proc/uptime": "1000.5 1000", "/cpu/temp": "90000\n",
                       "/fan/fan1_input": fixture("fan1_input"), "/fan/pwm1": fixture("pwm1")}
         self.dead = set()
         stat = os.statvfs("/")
@@ -290,7 +415,8 @@ class Faults(unittest.TestCase):
         for target, name, new in [(pm, "read", lambda p: self.files.get(p)), (pm.os, "statvfs", statvfs),
                                   (pm.os.path, "ismount", lambda p: True), (pm, "log", lambda m: None),
                                   (pm, "run", lambda argv: "throttled=0x0\n"), (pm, "FAN_HWMON", "/none"),
-                                  (pm, "unit_states", lambda *a: {s: "active" for s in CONF.services})]:
+                                  (pm, "cpu_sensor", lambda: "/cpu/temp"), (pm.Drive, "state", lambda d: pm.disk(d.mount)),
+                                  (pm.Services, "states", lambda s: {n: "active" for n in CONF.services})]:
             patch = mock.patch.object(target, name, new)
             patch.start()
             self.addCleanup(patch.stop)
@@ -313,7 +439,7 @@ class Faults(unittest.TestCase):
 
     def test_dead_sampling_is_reported(self):
         self.ticks(1)
-        self.files[pm.THERMAL] = "50000\n"
+        self.files["/cpu/temp"] = "50000\n"
         meminfo = self.files.pop("/proc/meminfo")
         self.ticks(pm.SAMPLE_FOR // pm.STEP - 1)
         self.assertEqual(self.sent, [])
@@ -340,7 +466,7 @@ class Faults(unittest.TestCase):
         self.ticks(1)
         self.assertEqual({k: v for k, v in self.m.api()["has"].items() if k != "power"},
                          {"temp": True, "fan": False, "services": True})
-        self.files[pm.THERMAL] = None                       # a sensor that dies later stays on the page
+        self.files["/cpu/temp"] = None                       # a sensor that dies later stays on the page
         self.ticks(1)
         self.assertTrue(self.m.api()["has"]["temp"])
 
@@ -359,6 +485,58 @@ class Faults(unittest.TestCase):
             with mock.patch.dict(os.environ, {"NOTIFY_SOCKET": path}):
                 self.ticks(1)
             self.assertEqual(s.recv(64), b"WATCHDOG=1")
+
+
+class DeadDrive(unittest.TestCase):
+    """statvfs() on a network drive that stops answering, or on a dying stick, may never return."""
+
+    def setUp(self):
+        self.answers, self.now = threading.Event(), 0
+        self.answers.set()
+        real, clock = pm.disk, pm.time.monotonic
+
+        def disk(mount):
+            if mount == "/mnt/nas":
+                self.answers.wait(10)
+            return {**real("/"), "mount": mount}
+
+        for target, name, new in ((pm, "disk", disk), (pm, "STEP", 0.01), (pm.time, "monotonic", lambda: clock() + self.now)):
+            patch = mock.patch.object(target, name, new)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.addCleanup(self.answers.set)
+
+    def drive(self, mount):
+        d = pm.Drive(mount)
+        threading.Thread(target=d.run, daemon=True).start()
+        return d
+
+    def until(self, said):
+        for _ in range(200):
+            if said():
+                return True
+            pm.time.sleep(0.01)
+        return False
+
+    def test_a_drive_that_stops_answering_is_missing_and_comes_back(self):
+        nas, root = self.drive("/mnt/nas"), self.drive("/")
+        self.assertTrue(self.until(lambda: nas.state() and root.state()))
+        self.answers.clear()
+        pm.time.sleep(0.1)
+        self.now = pm.DISK_LATE - 5
+        self.assertIn("pct", nas.state())                         # a slow answer is no alarm yet
+        self.now = pm.DISK_LATE + 5
+        self.assertEqual(nas.state(), {"mount": "/mnt/nas", "missing": True})
+        self.assertTrue(self.until(lambda: "pct" in root.state()))
+        self.answers.set()
+        self.assertTrue(self.until(lambda: "pct" in nas.state()))
+
+    def test_before_the_first_answer(self):
+        self.answers.clear()
+        nas = self.drive("/mnt/nas")
+        self.assertIsNone(nas.state())
+        self.now = pm.DISK_LATE + 5
+        self.assertTrue(nas.state()["missing"])
 
 
 class Settings(unittest.TestCase):
@@ -413,6 +591,10 @@ class Settings(unittest.TestCase):
                 ("[alerts]", "[page]\nstyle = pink\n[alerts]", "[page] style = pink: must be term, paper, display, recorder or mono"),
                 ("[alerts]", "[page]\nblocks = cpu ram\n[alerts]", "[page] blocks = cpu ram: must be cpu, temp, "),
                 ("name = Pi", "name = <b>", "one line without"),
+                ("name = Pi", "listen = 8090", "[allswell] listen = 8090: must be a port such as :8090, or an address and a port"),
+                ("name = Pi", "listen = 127.0.0.1:80900", "must be a port such as"),
+                ("name = Pi", "listen = localhost:8090", "must be a port such as"),
+                ("name = Pi", "hosts = http://pi.example.com", "must be one host name"),
                 ("ram = 100", "ram", "parsing errors")]:
             with self.subTest(new=new), self.assertRaises(pm.ConfigError) as e:
                 self.assertIn(old, self.good)
@@ -445,6 +627,43 @@ class Settings(unittest.TestCase):
                 g.write(re.sub(r"^#(?=\S)", "", f.read(), flags=re.M))
             self.assertEqual([name for name, _, _ in pm.Channels(self.path, False, CONF).jobs("")],
                              ["telegram", "ntfy", "command"])
+            self.assertIn("HEARTBEAT_URL", pm.Channels(self.path, False, CONF).set)
+
+    def test_where_it_listens(self):
+        self.assertEqual((pm.load_config(None).listen, pm.load_config(None).hosts), (":8090", []))
+        for text in (":8090", "127.0.0.1:9000", "[::1]:9000"):
+            self.assertEqual(self.load(f"[allswell]\nlisten = {text}\nhosts = Pi.example.com nas.example.org\n").listen, text)
+        self.assertEqual(pm.load_config(self.path).hosts, ["pi.example.com", "nas.example.org"])
+
+    def start(self, *args):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        return subprocess.run([sys.executable, os.path.join(HERE, "..", "allswell"), "--config", self.path, "--state", d,
+                               "--dry-run-alerts", *args], capture_output=True, text=True, timeout=10)
+
+    def test_a_port_that_is_taken(self):
+        """The program ends with one plain line; the command line wins over the file."""
+        with socket.create_server(("127.0.0.1", 0)) as s:
+            port = s.getsockname()[1]
+            self.load(f"[allswell]\nlisten = 127.0.0.1:{port}\n")
+            for args in ((), ("--listen", f"127.0.0.1:{port}")):
+                p = self.start(*args)
+                self.assertEqual(p.returncode, 1)
+                self.assertRegex(p.stderr.splitlines()[-1], f"^port {port} is taken by another program.*/etc/allswell.conf: listen = ")
+                self.assertNotIn("Traceback", p.stderr)
+
+    @unittest.skipIf(sys.platform == "darwin" or not hasattr(os, "geteuid") or os.geteuid() == 0, "needs a port it may not open")
+    def test_a_port_that_is_not_allowed(self):
+        self.load("[allswell]\nlisten = 127.0.0.1:81\n")
+        self.assertRegex(self.start().stderr.splitlines()[-1], "^port 81 .*below 1024")
+
+    def test_version(self):
+        p = subprocess.run([sys.executable, os.path.join(HERE, "..", "allswell"), "--version"], capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stdout), (0, f"allswell {pm.VERSION}\n"))
+        self.assertRegex(pm.VERSION, r"^\d+\.\d+\.\d+$")
+        for name, text in (("README.md", f"/v{pm.VERSION}/allswell_{pm.VERSION}_all.deb"), ("CHANGELOG.md", f"\n## {pm.VERSION}\n")):
+            with open(os.path.join(HERE, "..", name), encoding="utf-8") as f:
+                self.assertIn(text, f.read(), name)
 
     def test_check_config_option(self):
         """What install.sh relies on: exit code 1 and one line for a mistake, 0 without."""
@@ -603,11 +822,48 @@ class CheckRhythm(unittest.TestCase):
         self.assertEqual(self.m.todo.qsize(), 2)
         self.assertEqual([c["ok"] for c in self.m.api()["checks"]] if self.m.last else [None, None], [None, None])
 
+    def test_a_check_that_hangs_fails_and_the_others_go_on(self):
+        """A file on a drive that does not answer: open() may never return."""
+        hang, ran = threading.Event(), []
+
+        def file(c):
+            hang.wait(10)
+            return True, None
+
+        def dns(c):
+            ran.append(self.now)
+            return True, None
+
+        def go(until, seconds=600):
+            for _ in range(seconds // 10):
+                self.m.collect_checks()
+                for _ in range(20):                        # let the threads work
+                    pm.time.sleep(0.001)
+                if until():
+                    return True
+                self.now += 10
+
+        self.addCleanup(hang.set)
+        self.m.checks.reverse()                            # the file comes first
+        with mock.patch.dict(pm.CHECKS, {"file": file, "dns": dns}):
+            self.m.start_checks()
+            self.assertTrue(go(lambda: self.sent))
+            self.assertEqual(self.sent, ["Pi: backup: файлу /x немає або він не читається"])
+            self.assertLess(self.now, 1000 + pm.CHECK_LATE + 40)
+            self.assertTrue(go(lambda: len(ran) > 2, 1200))
+            threads = threading.active_count()
+            go(lambda: False)
+            self.assertEqual(threading.active_count(), threads)        # one thread is lost, not one a minute
+            hang.set()
+            self.assertTrue(go(lambda: len(self.sent) > 1))
+        self.assertRegex(self.sent[1], "^Pi: backup: знову все гаразд")
+        self.assertEqual(len(self.sent), 2)
+
     def test_a_bug_in_a_check_is_a_failure_and_the_thread_goes_on(self):
         def broken(c):
             raise KeyError("x")
         with mock.patch.dict(pm.CHECKS, {"dns": broken, "file": lambda c: (True, 7)}), mock.patch.object(pm, "log"):
-            threading.Thread(target=self.m.run_checks, daemon=True).start()
+            self.m.start_checks()
             self.m.collect_checks()
             results = [self.m.done.get(timeout=5)[1] for _ in range(2)]
         self.assertEqual(results, [(False, None), (True, 7)])
@@ -718,6 +974,106 @@ class Events(unittest.TestCase):
                           "Pi: boiler: файлу /v/b немає або він не читається"])
 
 
+class Pause(unittest.TestCase):
+    """allswell --pause 2h: events go to the log only, and at the end comes what the owner does not know yet."""
+
+    def setUp(self):
+        self.d, self.now, self.sent = tempfile.mkdtemp(), 1.8e9, []
+        self.addCleanup(shutil.rmtree, self.d)
+        for target, name, new in ((pm, "PAUSE", self.d + "/checks/.pause"), (pm.time, "time", lambda: self.now), (pm, "log", lambda m: None)):
+            patch = mock.patch.object(target, name, new)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.m = self.monitor()
+
+    def monitor(self):
+        m = pm.Monitor(self.d, True, CONF)
+        m.load()
+        m.channels.deliver = self.sent.append
+        return m
+
+    def pause(self, text):
+        with mock.patch("builtins.print") as out:
+            pm.pause(text)
+        return out.call_args[0][0]
+
+    def service(self, name, bad):
+        self.m.alerts.check("service", name, bad, 1)
+
+    def test_silence_then_what_still_holds(self):
+        self.service("nginx", True)
+        self.service("ssh", True)
+        self.assertEqual(len(self.sent), 2)
+        self.assertIn("paused until", self.pause("2h"))
+        self.assertEqual(os.stat(pm.PAUSE).st_mode & 0o777, 0o644)
+        self.m.check_pause()
+        self.assertEqual(self.m.until, self.now + 7200)
+        self.now += 600
+        self.m.alerts.streak["service", "php8.4-fpm"] = [1, 1.8e9 - 60]                                  # first seen before the pause
+        self.m.alerts.check("service", "php8.4-fpm", True, 2)
+        self.service("php8.4-fpm", False)
+        for name, bad in (("nginx", False), ("pihole-FTL", True), ("unbound", True), ("unbound", False)):      # ssh stays down
+            self.service(name, bad)
+            self.now += 60
+        self.m.check_pause()
+        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(len(self.m.alerts.events), 5)                                                   # all of it is in the log
+        self.m.save()
+        self.m = self.monitor()                                                                          # a restart in between
+        self.now += 7200
+        self.m.check_pause()
+        self.assertIsNone(self.m.until)
+        self.assertEqual(sorted(self.sent[2:]), ["Pi: служба nginx знову працює, не працювала 10 хв", "Pi: служба pihole-FTL не працює", "Pi: служба ssh не працює"])
+        self.service("pihole-FTL", False)
+        self.m.check_pause()
+        self.assertEqual(len(self.sent), 6)                                                              # once, and messages come again
+        self.m.save()
+        self.m = self.monitor()
+        self.m.check_pause()
+        self.assertEqual(len(self.sent), 6)
+
+    def test_off_ends_it_at_once(self):
+        self.pause("30d")
+        self.m.check_pause()
+        self.service("nginx", True)
+        self.assertEqual(self.sent, [])
+        self.pause("off")
+        self.pause("off")
+        self.m.check_pause()
+        self.assertEqual(self.sent, ["Pi: служба nginx не працює"])
+
+    def test_mistakes(self):
+        for text, said in (("2 weeks", "a time such as"), ("31d", "30d"), ("", "a time such as")):
+            with self.assertRaisesRegex(SystemExit, said):
+                pm.pause(text)
+        os.makedirs(os.path.dirname(pm.PAUSE))
+        with open(pm.PAUSE, "w") as f:
+            f.write("rubbish")
+        self.m.check_pause()
+        self.assertIsNone(self.m.until)
+        with mock.patch.object(pm.os, "replace", side_effect=PermissionError), self.assertRaisesRegex(SystemExit, "sudo allswell --pause 2h"):
+            pm.pause("2h")
+
+
+class RestartNeeded(unittest.TestCase):
+    def test_a_note_at_once_and_a_message_after_a_day(self):
+        m, sent, needed = pm.Monitor(tempfile.gettempdir(), True, CONF), [], True
+        m.alerts.send = sent.append
+        with mock.patch.object(pm, "run", lambda argv: None), mock.patch.object(pm.Services, "states", lambda s: {}), \
+                mock.patch.object(pm.os.path, "exists", lambda p: needed and p == "/run/reboot-required"):
+            m.check_status()
+            self.assertEqual((m.status["restart"], sent), (True, []))
+            for _ in range(1438):
+                m.check_status()
+            self.assertEqual(sent, [])
+            m.check_status()
+            self.assertEqual(sent, ["Pi: оновлення вже 24 год чекають на перезапуск"])
+            needed = False
+            m.check_status()
+        self.assertFalse(m.status["restart"])
+        self.assertEqual(sent[1:], ["Pi: перезапуск більше не потрібен, чекали 1 хв"])
+
+
 class Languages(unittest.TestCase):
     def test_same_keys_and_placeholders(self):
         holes = lambda t: sorted(re.findall(r"\{[^}]*\}", t)) if isinstance(t, str) else len(t)
@@ -735,7 +1091,7 @@ class Languages(unittest.TestCase):
             m("sample"), m("temp", v=81.2), m("ram", v=50), m("mount", "/mnt/usb"), m("disk", "/", 95.0),
             m("service", "nginx"), m("throttled", v=0x50005), m("dip", v=0x10000, bits=1), m("file", "boiler"),
             m("file", "boiler", {"age": 9000}), m("file", "boiler", "err"), m("file", "boiler", 4), m("file", "boiler", 61.5),
-            m("dns", "Unbound"), m("dns", "Unbound", "SERVFAIL"), m("http", "example.org"), m("http", "example.org", 502)], [
+            m("dns", "Unbound"), m("dns", "Unbound", "SERVFAIL"), m("http", "example.org"), m("http", "example.org", 502), m("restart")], [
             "attic: allswell has had no readings for 5 min, details in journalctl -u allswell",
             "attic: CPU temperature is 81 °C, at or above 80 °C for 5 min",
             "attic: low memory: 50 MB available (limit 100 MB) for 5 min",
@@ -752,8 +1108,9 @@ class Languages(unittest.TestCase):
             "attic: DNS Unbound does not answer",
             "attic: DNS Unbound answers with error SERVFAIL",
             "attic: site example.org does not answer",
-            "attic: site example.org answers with error 502"])
-        for kind in ("sample", "temp", "ram", "mount", "disk", "service", "throttled", "file", "dns", "http"):
+            "attic: site example.org answers with error 502",
+            "attic: updates have been waiting for a restart for 24 h"])
+        for kind in ("sample", "temp", "ram", "mount", "disk", "service", "throttled", "file", "dns", "http", "restart"):
             self.assertRegex(m(kind, "X", 20.0, 7500), "^attic: .* after 2 h 5 min$")
 
 
@@ -925,6 +1282,70 @@ class ChannelsTest(unittest.TestCase):
         c("Pi: x")
         self.assertEqual((c.procs, self.logs[-1]), ([], "alert: Pi: x"))
 
+    def web(self, *answers):
+        """A server that gives these answers to the requests, one each; returns its address and the request lines."""
+        srv, got = socket.create_server(("127.0.0.1", 0)), []
+        self.addCleanup(srv.close)
+
+        def serve():
+            for answer in answers:
+                conn, _ = srv.accept()
+                got.append(conn.recv(4096).decode().split("\r\n")[0])
+                conn.sendall(answer.encode())
+                conn.close()
+
+        threading.Thread(target=serve, daemon=True).start()
+        return f"http://127.0.0.1:{srv.getsockname()[1]}", got
+
+    # as hc-ping.com and Uptime Kuma answer (their documents and api-router.js, 2026-12-27)
+    OK = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+    UNKNOWN = 'HTTP/1.1 404 Not Found\r\nContent-Length: 58\r\nConnection: close\r\n\r\n{"ok":false,"msg":"Monitor not found or not active."}     '
+
+    def test_heartbeat(self):
+        url, got = self.web(self.OK, self.UNKNOWN, self.UNKNOWN, self.OK)
+        c = self.channels(f'HEARTBEAT_URL="{url}/api/push/secret?status=up"\n')
+        self.assertEqual(self.logs, ["no channel for the alerts: they go to the journal only", "heartbeat: every 5 min"])
+        now = 1000.0
+        for _ in range(4):
+            for extra in (0, 10, 290):                         # one each five minutes, however often it is asked
+                c.heartbeat(now + extra)
+            self.assertEqual(len(c.procs), 1)
+            self.assertNotIn("secret", " ".join(c.procs[0][1].args))
+            c.procs[0][1].wait(10)
+            c.reap()
+            now += 300
+        self.assertEqual(got, ["GET /api/push/secret?status=up HTTP/1.1"] * 4)
+        self.assertEqual(self.logs[2:], ["heartbeat: sent", "heartbeat: not sent, curl's exit code 22", "heartbeat: sent"])
+        for none in (self.channels("# nothing\n"), pm.Channels("/none", True, CONF)):
+            none.heartbeat(now)
+            self.assertEqual(none.procs, [])
+
+    def test_no_heartbeat_under_dry_run_and_without_fresh_samples(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        with open(d + "/alerts", "w") as f:
+            f.write('HEARTBEAT_URL="http://127.0.0.1:1/"\n')
+        for dry, fresh, beats in ((True, True, 0), (False, False, 0), (False, True, 1)):
+            m = pm.Monitor(d, dry, CONF, d + "/alerts")
+            with mock.patch.object(m, "check_status", lambda: None), mock.patch.object(m, "sample", lambda: setattr(m, "last_at", pm.time.monotonic() if fresh else 0)), \
+                    mock.patch.object(m, "collect_checks", lambda: None), mock.patch.object(m.channels, "reap", lambda: None):
+                m.check_status.__name__ = m.sample.__name__ = m.collect_checks.__name__ = "x"
+                m.tick()
+            self.assertEqual(len(m.channels.procs), beats, (dry, fresh))
+            for _, p in m.channels.procs:
+                p.wait(10)
+
+    def test_test_alert_tries_the_heartbeat_too(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        url, got = self.web(self.OK.replace("Length: 2", "Length: 14") + " (not found)", self.UNKNOWN)
+        with open(d + "/alerts", "w") as f:
+            f.write(f'HEARTBEAT_URL="{url}/x"\n')
+        for code, said in ((0, "heartbeat: sent, the answer: OK (not found)"), (1, "heartbeat: NOT sent, exit code 22")):
+            with mock.patch("builtins.print") as out:
+                self.assertEqual(pm.test_alert(CONF, d + "/alerts"), code)
+            self.assertEqual(out.call_args[0][0], said)
+
     def test_test_alert_reads_the_credential_file(self):
         """--test-alert with a credential in the format set-notify-token.sh writes."""
         d = tempfile.mkdtemp()
@@ -951,8 +1372,8 @@ class HttpTest(unittest.TestCase):
         self.http = pm.Http("127.0.0.1:0", self.mon, os.path.join(HERE, "..", "static"), self.sel)
         self.addCleanup(self.http.sock.close)
 
-    def get(self, line, *headers):
-        raw = self.http.respond((line + "\r\n" + "".join(h + "\r\n" for h in headers) + "\r\n").encode())
+    def get(self, line, *headers, peer="127.0.0.1"):
+        raw = self.http.respond((line + "\r\n" + "".join(h + "\r\n" for h in headers) + "\r\n").encode(), peer)
         head, _, body = raw.partition(b"\r\n\r\n")
         lines = head.decode().split("\r\n")
         return int(lines[0].split()[1]), dict(h.split(": ", 1) for h in lines[1:]), body
@@ -998,11 +1419,38 @@ class HttpTest(unittest.TestCase):
 
     def test_api_and_history(self):
         status, h, body = self.get("GET /api HTTP/1.1")
-        self.assertEqual((status, json.loads(body)), (200, {"step": 10, "starting": True, "disk": "mmcblk0"}))
+        self.assertEqual((status, json.loads(body)), (200, {"step": 10, "starting": True, "version": pm.VERSION, "disk": "mmcblk0"}))
         self.assertEqual(h["Cache-Control"], "no-store")
         status, h, body = self.get("GET /api/history?range=30d HTTP/1.1", "Accept-Encoding: gzip, br")
         data = json.loads(gzip.decompress(body)) if h.get("Content-Encoding") == "gzip" else json.loads(body)
         self.assertEqual((status, data["range"], data["step"]), (200, "30d", 600))
+
+    def test_a_foreign_name_gets_nothing(self):
+        """DNS rebinding: a page of evil.example points its own name at this address and could read /api."""
+        self.mon.conf = types.SimpleNamespace(**{**vars(CONF), "hosts": ["pi.example.com"]})
+        lan = "::ffff:192.168.1.5"
+        for host in ("evil.example", "evil.example:8090", "1.2.3.4.evil.example", "local.evil.example", "evil-local", "pi.example.com.evil.example"):
+            for path in ("/api", "/", "/api/history?range=1h"):
+                status, h, body = self.get(f"GET {path} HTTP/1.1", "Host: " + host, peer=lan)
+                self.assertEqual(status, 200 if host == "evil-local" else 403, host)
+        self.assertIn(b"hosts = pi.example.com.evil.example", body)
+        self.assertEqual(h["Content-Type"], "text/plain; charset=utf-8")
+        self.assertNotIn(b"<", self.get("GET /api HTTP/1.1", "Host: <b>.x", peer=lan)[2])
+        for host in ("192.168.1.77:8090", "192.168.1.77", "[fd00::7]:8090", "pi", "PI:8090", "pi.local", "pi.lan.", "nas.home.arpa", "pi.fritz.box",
+                     "x.internal", "x.localhost", "Pi.Example.com", "pi.example.com:443"):
+            self.assertEqual(self.get("GET /api HTTP/1.1", "Host: " + host, peer=lan)[0], 200, host)
+        self.assertEqual(self.get("GET /api HTTP/1.1", peer=lan)[0], 200)                 # HTTP/1.0 has no Host, a browser always sends one
+        for proxy in ("127.0.0.1", "127.0.1.1", "::1", "::ffff:127.0.0.1"):               # a proxy on the same machine
+            self.assertEqual(self.get("GET /api HTTP/1.1", "Host: evil.example", peer=proxy)[0], 200, proxy)
+
+    def test_the_address_of_the_other_side_comes_from_the_connection(self):
+        with socket.create_connection(self.http.sock.getsockname()) as c, mock.patch.object(pm, "loopback", return_value=False) as asked:
+            c.sendall(b"GET /api HTTP/1.1\r\nHost: evil.example\r\n\r\n")
+            for _ in range(4):
+                for key, events in self.sel.select(1):
+                    key.data(key.fileobj, events)
+            self.assertTrue(c.recv(4096).startswith(b"HTTP/1.1 403 "))
+        asked.assert_called_with("127.0.0.1")
 
     def test_error_in_reply_gives_500_and_keeps_going(self):
         def broken():
@@ -1011,7 +1459,7 @@ class HttpTest(unittest.TestCase):
         a, b = socket.socketpair()
         self.addCleanup(b.close)
         a.setblocking(False)
-        self.http.conns[a] = [b"", b"", 1e18]
+        self.http.conns[a] = [b"", b"", 1e18, "127.0.0.1"]
         self.sel.register(a, pm.selectors.EVENT_READ, self.http.io)
         b.sendall(b"GET /api HTTP/1.1\r\n\r\n")
         self.http.io(a, pm.selectors.EVENT_READ)

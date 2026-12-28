@@ -49,6 +49,7 @@ globalThis.allswellI18n = {
     later: "Далі", arr_place: "{name}: місце {n} з {total}", reset: "Скинути",
     same: "Такий самий вигляд на інших пристроях",
     same_note: "Вставте ці рядки в /etc/allswell.conf і перезапустіть allswell. Вони діють у браузерах, де вигляд не змінювали.",
+    paused: "Тривоги призупинено до {time}", restart: "Оновлення чекають на перезапуск {host}",
   },
   en: {
     _name: "English", _locale: "en-GB", _dir: "ltr", _sep: " ",
@@ -94,6 +95,7 @@ globalThis.allswellI18n = {
     hide: "Hide", show: "Show", arr_hidden: "Hidden blocks", move: "Move", earlier: "Earlier", later: "Later",
     arr_place: "{name}: place {n} of {total}", reset: "Reset", same: "The same look on other devices",
     same_note: "Put these lines into /etc/allswell.conf and restart allswell. They apply in browsers where the look has not been changed.",
+    paused: "Alerts are paused until {time}", restart: "Updates are waiting for a restart of {host}",
   },
   zh: {
     _name: "中文 (简体)", _locale: "zh-CN", _dir: "ltr", _sep: "",
@@ -135,6 +137,7 @@ globalThis.allswellI18n = {
     col_blue: "蓝色", col_violet: "紫色", col_rose: "玫红", arrange: "排列模块", arr_hint: "将模块拖到新位置，或选中后使用箭头移动。", hide: "隐藏",
     show: "显示", arr_hidden: "已隐藏的模块", move: "移动", earlier: "前移", later: "后移", arr_place: "{name}：第 {n} 位，共 {total} 位",
     reset: "重置", same: "在其他设备上使用相同外观", same_note: "将这些行写入 /etc/allswell.conf 并重启 allswell。它们对尚未更改外观的浏览器生效。",
+    paused: "告警已暂停至 {time}", restart: "更新正在等待 {host} 重启",
   },
   hi: {
     _name: "हिन्दी", _locale: "hi-IN", _dir: "ltr", _sep: " ",
@@ -180,6 +183,7 @@ globalThis.allswellI18n = {
     later: "बाद में", arr_place: "{name}: {total} में से स्थान {n}", reset: "रीसेट करें",
     same: "दूसरे उपकरणों पर भी यही रूप",
     same_note: "ये पंक्तियाँ /etc/allswell.conf में डालें और allswell को पुनः आरंभ करें। ये उन ब्राउज़रों में लागू होती हैं जहाँ रूप बदला नहीं गया है।",
+    paused: "अलर्ट {time} तक रोके गए हैं", restart: "अपडेट {host} के फिर से चालू होने की प्रतीक्षा में हैं",
   },
   es: {
     _name: "Español", _locale: "es", _dir: "ltr", _sep: " ",
@@ -226,6 +230,7 @@ globalThis.allswellI18n = {
     later: "Después", arr_place: "{name}: posición {n} de {total}", reset: "Restablecer",
     same: "El mismo aspecto en otros dispositivos",
     same_note: "Pon estas líneas en /etc/allswell.conf y reinicia allswell. Se aplican en los navegadores donde no se ha cambiado el aspecto.",
+    paused: "Alertas en pausa hasta el {time}", restart: "Hay actualizaciones que esperan un reinicio de {host}",
   },
   ar: {
     _name: "العربية", _locale: "ar", _dir: "rtl", _sep: " ",
@@ -270,6 +275,7 @@ globalThis.allswellI18n = {
     show: "إظهار", arr_hidden: "الكتل المخفية", move: "نقل", earlier: "إلى الأمام", later: "إلى الخلف",
     arr_place: "{name}: الموضع {n} من {total}", reset: "إعادة الضبط", same: "المظهر نفسه على الأجهزة الأخرى",
     same_note: "ضع هذه الأسطر في \u2066/etc/allswell.conf\u2069 وأعد تشغيل allswell. تسري في المتصفحات التي لم يتغيّر فيها المظهر.",
+    paused: "الإنذارات متوقفة مؤقتًا حتى {time}", restart: "التحديثات في انتظار إعادة تشغيل {host}",
   },
   fr: {
     _name: "Français", _locale: "fr-FR", _dir: "ltr", _sep: " ",
@@ -319,6 +325,7 @@ globalThis.allswellI18n = {
     later: "Après", arr_place: "{name} : position {n} sur {total}", reset: "Réinitialiser",
     same: "La même apparence sur d'autres appareils",
     same_note: "Ajoutez ces lignes à /etc/allswell.conf et redémarrez allswell. Elles s'appliquent dans les navigateurs où l'apparence n'a pas été modifiée.",
+    paused: "Alertes en pause jusqu'au {time}", restart: "Des mises à jour attendent un redémarrage de {host}",
   },
   bn: {
     _name: "বাংলা", _locale: "bn-BD", _dir: "ltr", _sep: " ",
@@ -363,6 +370,7 @@ globalThis.allswellI18n = {
     hide: "লুকান", show: "দেখান", arr_hidden: "লুকানো ব্লক", move: "সরান", earlier: "আগে", later: "পরে",
     arr_place: "{name}: {total}টির মধ্যে {n} নম্বর স্থান", reset: "রিসেট", same: "অন্যান্য ডিভাইসে একই চেহারা",
     same_note: "এই লাইনগুলো /etc/allswell.conf ফাইলে যোগ করুন এবং allswell আবার চালু করুন। যেসব ব্রাউজারে চেহারা বদলানো হয়নি, সেখানে এগুলো কাজ করে।",
+    paused: "{time} পর্যন্ত বিপদসংকেত বন্ধ রাখা হয়েছে", restart: "আপডেটগুলো {host} আবার চালু হওয়ার অপেক্ষায় আছে",
   },
   pt: {
     _name: "Português", _locale: "pt-BR", _dir: "ltr", _sep: " ",
@@ -408,6 +416,7 @@ globalThis.allswellI18n = {
     hide: "Ocultar", show: "Mostrar", arr_hidden: "Blocos ocultos", move: "Mover", earlier: "Antes", later: "Depois",
     arr_place: "{name}: posição {n} de {total}", reset: "Redefinir", same: "A mesma aparência em outros dispositivos",
     same_note: "Coloque estas linhas em /etc/allswell.conf e reinicie o allswell. Elas valem nos navegadores em que a aparência não foi alterada.",
+    paused: "Alertas em pausa até {time}", restart: "Há atualizações à espera de uma reinicialização de {host}",
   },
   ru: {
     _name: "Русский", _locale: "ru-RU", _dir: "ltr", _sep: " ",
@@ -454,6 +463,7 @@ globalThis.allswellI18n = {
     later: "Дальше", arr_place: "{name}: место {n} из {total}", reset: "Сбросить",
     same: "Такой же вид на других устройствах",
     same_note: "Вставьте эти строки в /etc/allswell.conf и перезапустите allswell. Они действуют в браузерах, где вид не меняли.",
+    paused: "Тревоги приостановлены до {time}", restart: "Обновления ждут перезапуска {host}",
   },
   id: {
     _name: "Bahasa Indonesia", _locale: "id-ID", _dir: "ltr", _sep: " ",
@@ -500,6 +510,7 @@ globalThis.allswellI18n = {
     later: "Lebih akhir", arr_place: "{name}: posisi {n} dari {total}", reset: "Atur ulang",
     same: "Tampilan yang sama di perangkat lain",
     same_note: "Masukkan baris ini ke /etc/allswell.conf lalu mulai ulang allswell. Baris ini berlaku di browser yang tampilannya belum diubah.",
+    paused: "Peringatan dijeda sampai {time}", restart: "Pembaruan menunggu {host} dimulai ulang",
   },
   de: {
     _name: "Deutsch", _locale: "de-DE", _dir: "ltr", _sep: " ",
@@ -547,5 +558,6 @@ globalThis.allswellI18n = {
     earlier: "Früher", later: "Später", arr_place: "{name}: Platz {n} von {total}", reset: "Zurücksetzen",
     same: "Dasselbe Aussehen auf anderen Geräten",
     same_note: "Tragen Sie diese Zeilen in /etc/allswell.conf ein und starten Sie allswell neu. Sie gelten in Browsern, in denen das Aussehen nicht geändert wurde.",
+    paused: "Alarme pausiert bis {time}", restart: "Updates warten auf einen Neustart von {host}",
   },
 };

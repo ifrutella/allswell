@@ -34,6 +34,7 @@ const CASES = [
   [{ kind: "throttled", name: "", value: null }, "Живлення: обмеження"],           // from the state file before the log
   [{ kind: "dip", name: "", value: 1 }, "Короткочасно: низька напруга живлення"],
   [{ kind: "reboot", name: "", value: null }, "Pi перезапустився"],
+  [{ kind: "restart", name: "", value: null }, "Оновлення чекають на перезапуск Pi"],
   [{ kind: "sample", name: "", value: null }, "allswell не отримує показників"],
   [{ kind: "file", name: "backup", value: null }, "backup: файлу немає"],
   [{ kind: "file", name: "backup", value: { age: 7200 } }, "backup: без оновлень 7200 s"],

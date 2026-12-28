@@ -9,22 +9,26 @@ one page and a JSON API, GET only and with no password: keep it inside the home
 network. Alerts go to Telegram, ntfy or a command of your own (curl gets tokens
 on its stdin, not on its command line).
 It finds the disks, the network interface and the sensors by itself; the settings
-file adds services, limits and checks. Checks of files, DNS servers and web
-addresses run in one background thread, because the main loop must never wait.
+file adds services, limits and checks. Whatever may wait has a background thread, because
+the main loop must never wait: one per disk, and one for the checks of files, DNS servers and
+web addresses.
 
     allswell [--config FILE] [--alerts FILE] [--listen [HOST]:PORT] [--state DIR] [--static DIR] [--dry-run-alerts]
 
     allswell --check-config [--config FILE]     (one line about the first mistake, exit code 1)
     allswell --test-alert                       (one message to every channel, then exit)
+    allswell --pause 2h                         (no messages for so long: 90m, 2h, 7d; --pause off ends it)
+    allswell --version
 
 --config is /etc/allswell.conf by default, and that one may be missing; --alerts (the
 channels and their tokens) is the systemd credential "alerts" or /etc/allswell-alerts.conf;
---listen :8090 (the default) is every IPv4 and IPv6 address; --dry-run-alerts prints
-alerts to stdout instead of sending them.
+--listen wins over the setting listen; :8090 (the default) is every IPv4 and IPv6 address;
+--dry-run-alerts prints alerts to stdout instead of sending them.
 """
 import array
 import bisect
 import configparser
+import errno
 import gzip
 import json
 import os
@@ -42,22 +46,29 @@ import time
 import types
 import zlib
 
+VERSION = "1.0.0"
+
 # ---- Alerts: one message when a condition starts, one when it clears --------
 #      (the limits of temperature, RAM and disks are in the settings file)
 TEMP_FOR = 300         # CPU too hot for this many seconds
 RAM_FOR = 300          # too little RAM for this many seconds
-DISK_FOR = 60          # a disk too full, not mounted or unreadable for this many seconds
-SERVICE_CHECKS = 2     # a service not active in this many checks in a row (one a minute)
+DISK_FOR = 60          # a disk too full, not mounted or unreadable for this many seconds;
+DISK_LATE = 30         #   one that has not answered for this long counts as unreadable
+SERVICE_CHECKS = 2     # a service not active in this many checks in a row (one a minute);
+SERVICE_LOOP = 3       #   it isn't either from the third check in a row that finds it started anew
 CHECK_EVERY = 300      # seconds between two runs of a file, dns or http check,
 CHECK_AGAIN = 60       #   and while it fails or its alert is on
 CHECK_FAILS = {"file": 1, "dns": 2, "http": 2}      # failures in a row before the alert
+CHECK_LATE = 60        # a check without a result for this many seconds has failed
 THROTTLED_NOW = 0xF    # get_throttled bits set now (under-voltage, frequency capped,
                        #   throttled, soft temperature limit), checked once a minute; a bit
                        #   that came and went in between is reported once per boot
 SAMPLE_FOR = 300       # no sample taken for this many seconds
+RESTART_FOR = 86400    # installed updates wait for a restart for this many seconds
+HEARTBEAT_EVERY = 300  # seconds between two calls of HEARTBEAT_URL
+PAUSE_MOST = 30 * 86400
 # -----------------------------------------------------------------------------
 
-SLICE = "/sys/fs/cgroup/system.slice"
 STEP = 10                                                 # seconds between samples
 TIERS = ((10, 3600), (60, 86400), (600, 30 * 86400))      # (step, span) of the history
 RANGES = {"1h": (0, 3600), "24h": (1, 86400), "7d": (2, 7 * 86400), "30d": (2, 30 * 86400)}
@@ -68,7 +79,7 @@ FIELDS = {"cpu": 1, "load": 2, "temp": 1, "fan": 0, "mem": 0, "avail": 0, "swap"
 MAXED = ("cpu", "temp")
 EVENTS = 200                                              # events kept in the log
 CONFIG, ALERTS = "/etc/allswell.conf", "/etc/allswell-alerts.conf"
-THERMAL = "/sys/class/thermal/thermal_zone0/temp"
+PAUSE = "/var/lib/allswell-checks/.pause"                 # the time when the pause of the alerts ends
 FAN_HWMON = "/sys/devices/platform/cooling_fan/hwmon"
 NAN = float("nan")
 
@@ -109,6 +120,8 @@ TEXTS = {
         "http": "site {name} does not answer",
         "http_error": "site {name} answers with error {v}",
         "http_ok": "site {name} works again after {length}",
+        "restart": "updates have been waiting for a restart for {hours} h",
+        "restart_ok": "no restart is needed any more, after {length}",
     },
     "uk": {
         "units": ("д", "год", "хв"),
@@ -143,6 +156,8 @@ TEXTS = {
         "http": "сайт {name} не відповідає",
         "http_error": "сайт {name} відповідає помилкою {v}",
         "http_ok": "сайт {name} знову працює, не працював {length}",
+        "restart": "оновлення вже {hours} год чекають на перезапуск",
+        "restart_ok": "перезапуск більше не потрібен, чекали {length}",
     },
 }
 
@@ -160,7 +175,7 @@ def message(conf, kind, name="", v=None, length=None, bits=None):
     words, key = TEXTS[conf.language], kind
     c = next((c for c in conf.checks if (c["kind"], c["name"]) == (kind, name)), {})
     args = {**c, "name": name, "v": v, "limit": conf.limits.get(kind),
-            "minutes": {"sample": SAMPLE_FOR, "temp": TEMP_FOR, "ram": RAM_FOR}.get(kind, 0) // 60}
+            "hours": RESTART_FOR // 3600, "minutes": {"sample": SAMPLE_FOR, "temp": TEMP_FOR, "ram": RAM_FOR}.get(kind, 0) // 60}
     if length is not None:
         key, args["length"] = kind + "_ok", span(length, words["units"])
     elif kind in ("throttled", "dip"):
@@ -271,13 +286,26 @@ def address(text):
         raise ValueError("must be an IP address, with a port if it is not 53: 127.0.0.1:5335") from None
 
 
-NAME = pattern(r"[\w.@:-]+", "one name")
+def listen(text):
+    """":8090", "127.0.0.1:8090" or "[::1]:8090", as it is"""
+    host, colon, port = text.rpartition(":")
+    try:
+        number(1, 65535)(port if colon else "")
+        if host:
+            socket.inet_pton(socket.AF_INET6 if host[0] + host[-1] == "[]" else socket.AF_INET, host.strip("[]"))
+    except (OSError, ValueError):
+        raise ValueError("must be a port such as :8090, or an address and a port: 127.0.0.1:8090") from None
+    return text
+
+
+NAME = pattern(r"[\w.@:\\-]+", "one name")
 BLOCKS = ("cpu", "temp", "mem", "disk", "net", "fan", "days", "events")      # the ids in static/index.html without t-
 SCHEMA = {          # section, or kind of check: {option: parser of its value}
     "allswell": {"name": pattern(r"[^<>&\n]{1,60}", "one line without < > &"),
               "language": one_of(*TEXTS),
               "services": several(NAME), "mounts": several(visible),
-              "interface": NAME, "disk": NAME, "usb": NAME},
+              "interface": NAME, "disk": NAME, "usb": NAME,
+              "listen": listen, "hosts": several(lambda text: pattern(r"[\w.-]+", "one host name or several")(text).lower())},
     "page": {"style": one_of("term", "paper", "display", "recorder", "mono"), "mode": one_of("auto", "light", "dark"),
              "colour": one_of("own", "green", "blue", "violet", "rose"), "blocks": several(one_of(*BLOCKS))},
     "alerts": {"temp": number(1, 120), "ram": number(1, 1000000), "disk": number(1, 100)},
@@ -292,7 +320,7 @@ LIMITS = {"temp": 80, "ram": 100, "disk": 90}
 
 def load_config(path):
     """The settings: .name, .language (of the messages), .page_language ("": the browser's), .services, .mounts,
-    .interface, .disk, .usb, .limits {temp, ram, disk}, .page {style, mode, colour, blocks: words for the page,
+    .interface, .disk, .usb, .listen, .hosts, .limits {temp, ram, disk}, .page {style, mode, colour, blocks: words for the page,
     "" for its own choice} and .checks [{kind, name, ...}]; without a file (path None)
     or a line in it, the default or None: discover() finds the rest. ConfigError says in one line what is wrong and where."""
     ini = configparser.ConfigParser(interpolation=None, default_section="", inline_comment_prefixes=("#",))
@@ -329,7 +357,7 @@ def load_config(path):
         found[kind, name] = opts
         if name:
             checks.append({"kind": kind, "name": name, **opts})
-    own = dict.fromkeys(SCHEMA["allswell"]) | {"services": [], **found.get(("allswell", ""), {})}
+    own = dict.fromkeys(SCHEMA["allswell"]) | {"services": [], "hosts": [], "listen": ":8090", **found.get(("allswell", ""), {})}
     own.update(page_language=own["language"] or "", language=own["language"] or "en")
     page = dict.fromkeys(SCHEMA["page"], "") | found.get(("page", ""), {})
     page["blocks"] = " ".join(page["blocks"])
@@ -408,20 +436,78 @@ def throttled(text):
     return int(m[1], 16) if m else None
 
 
-def unit_states(slice_dir, services):
-    """{unit: "active" | "inactive"} from each unit's cgroup.events ("populated 1" means
-    it has running processes; no file means not running), {} if the slice is unreadable.
-    systemctl is not used: under DynamicUser `systemctl is-active` prints nothing."""
-    if not os.access(slice_dir, os.R_OK | os.X_OK):
-        return {}
-    states = {}
-    for svc in services:
-        try:
-            with open(f"{slice_dir}/{svc}.service/cgroup.events") as f:
-                states[svc] = "active" if "populated 1" in f.read().splitlines() else "inactive"
-        except FileNotFoundError:
-            states[svc] = "inactive"
-    return states
+UNIT_FILES = ("/etc/systemd/system", "/run/systemd/system", "/usr/local/lib/systemd/system", "/usr/lib/systemd/system",
+              "/lib/systemd/system")
+
+
+class Services:
+    """What systemd says of the services, read from files, because systemctl prints nothing under DynamicUser:
+    /run/systemd/units/invocation:NAME.service links to the id of the present run of an active service, and is gone
+    while it is stopped, failed or waits for its next try; its cgroup says whether it has processes. A service without
+    a command (blk-availability on Ubuntu) has neither and counts as stopped."""
+
+    def __init__(self, names, root=""):
+        self.names, self.root, self.runs = names, root, {}      # runs: {name: [id at the last check, changes in a row]}
+        self.slice = root + "/sys/fs/cgroup/system.slice"
+
+    def unit(self, svc):
+        """The name of the unit: sshd or mysql may be an alias, a link to the file of another one."""
+        for d in UNIT_FILES:
+            path = f"{self.root}{d}/{svc}.service"
+            if os.path.lexists(path) and "@" not in svc:
+                folder, name = os.path.split(os.path.realpath(path))
+                known = [os.path.realpath(self.root + d) for d in UNIT_FILES]
+                return name.removesuffix(".service") if folder in known else svc
+        return svc
+
+    def populated(self, unit):
+        prefix, at, _ = unit.partition("@")           # an instance lies in the slice of its template
+        inner = "/system-" + re.sub(r"[-\\]", lambda m: f"\\x{ord(m[0]):02x}", prefix) + ".slice" if at else ""
+        return "populated 1" in (read(f"{self.slice}{inner}/{unit}.service/cgroup.events") or "").splitlines()
+
+    def on_demand(self, unit):
+        """Its socket listens, and nothing else would start it: ssh on Ubuntu until somebody logs in"""
+        etc = self.root + "/etc/systemd/system"
+        return os.path.isdir(f"{self.slice}/{unit}.socket") and not any(
+            os.path.lexists(f"{etc}/{d}/{unit}.service") for d in os.listdir(etc) if d.endswith((".wants", ".requires")))
+
+    def states(self):
+        """{service: "active", "inactive" or "restarting" (another run at every check)}, {} if there is no reading"""
+        if not os.access(self.slice, os.R_OK | os.X_OK):
+            return {}
+        states = {}
+        for svc in self.names:
+            unit = self.unit(svc)
+            try:
+                run = os.readlink(f"{self.root}/run/systemd/units/invocation:{unit}.service")
+            except OSError:
+                run = None
+            last, changes = self.runs.get(svc, (run, 0))
+            self.runs[svc] = run, changes + 1 if run != last else 0
+            states[svc] = "inactive" if not (run or self.populated(unit) or self.on_demand(unit)) \
+                else "restarting" if self.runs[svc][1] >= SERVICE_LOOP else "active"
+        return states
+
+    def settled(self, svc):
+        """Its run is the one of the last check. A new one may be the next try of a service that fails at once."""
+        return self.runs.get(svc, (None, 0))[1] == 0
+
+
+def cpu_sensor(root=""):
+    """The file with the temperature of the processor. Zone 0 is that on a Raspberry Pi, on a PC it is often the board."""
+    def folders(path):
+        names = os.listdir(root + path) if os.path.isdir(root + path) else []
+        return [f"{root}{path}/{n}" for n in sorted(names, key=lambda n: [int(x) for x in re.findall(r"\d+", n)])]
+
+    for zone in folders("/sys/class/thermal"):
+        if re.match(r"x86_pkg_temp$|cpu.*therm", read(zone + "/type") or "", re.I | re.M):
+            return zone + "/temp"
+    for chip in folders("/sys/class/hwmon"):
+        if (read(chip + "/name") or "").strip() in ("coretemp", "k10temp", "zenpower"):
+            temps = sorted((n for n in os.listdir(chip) if re.fullmatch(r"temp\d+_input", n)), key=lambda n: int(n[4:-6]))
+            if temps:                                # temp1 is the whole processor, where there is one
+                return f"{chip}/{temps[0]}"
+    return root + "/sys/class/thermal/thermal_zone0/temp"
 
 
 def counters(stat, diskstats, rx, tx, conf):
@@ -452,6 +538,23 @@ def disk(mount):
     avail = s.f_bavail * s.f_frsize
     return {"mount": mount, "total": s.f_blocks * s.f_frsize, "free": avail,
             "pct": round(100 * used / (used + avail), 1)}
+
+
+class Drive:
+    """The space on a mount point, read in a thread of its own: a network drive that stops answering, or a dying
+    stick, can hold statvfs() for ever."""
+
+    def __init__(self, mount):
+        self.mount, self.last, self.at = mount, None, time.monotonic()
+
+    def run(self):
+        while True:
+            self.last, self.at = disk(self.mount), time.monotonic()
+            time.sleep(STEP)
+
+    def state(self):
+        """The newest reading, None before the first one"""
+        return self.last if time.monotonic() - self.at < DISK_LATE else {"mount": self.mount, "missing": True}
 
 
 def run(argv):
@@ -700,17 +803,22 @@ def curl_config(url, *options):
 
 class Channels:
     """Sends a text everywhere the alerts file names: lines NAME="value" with TELEGRAM_TOKEN (or
-    TOKEN) and TELEGRAM_CHAT_ID (or CHAT_ID), NTFY_URL and NTFY_TOKEN, COMMAND."""
+    TOKEN) and TELEGRAM_CHAT_ID (or CHAT_ID), NTFY_URL and NTFY_TOKEN, COMMAND. And calls HEARTBEAT_URL,
+    so that a service outside notices when this machine falls silent."""
     api = "https://api.telegram.org"
     retry_delay = "30"         # s; 120 tries, so an hour without internet loses nothing
 
     def __init__(self, path, dry_run, conf):
         self.dry_run, self.conf, self.procs = dry_run, conf, []
-        self.set = dict(re.findall(r'^(?:TELEGRAM_)?(TOKEN|CHAT_ID|NTFY_URL|NTFY_TOKEN|COMMAND)="(.+)"\s*$',
+        self.paused = False
+        self.beat_at, self.beat_code = 0, None       # monotonic time of the next heartbeat, curl's exit code of the last
+        self.set = dict(re.findall(r'^(?:TELEGRAM_)?(TOKEN|CHAT_ID|NTFY_URL|NTFY_TOKEN|COMMAND|HEARTBEAT_URL)="(.+)"\s*$',
                                    read(path) or "", re.M))
         if not dry_run:
             names = ", ".join(name for name, _, _ in self.jobs(""))
             log(f"alerts go to: {names}" if names else "no channel for the alerts: they go to the journal only")
+            if "HEARTBEAT_URL" in self.set:
+                log(f"heartbeat: every {HEARTBEAT_EVERY // 60} min")
 
     def jobs(self, text):
         """[(channel, command, its stdin)]"""
@@ -728,6 +836,23 @@ class Channels:
         return jobs
 
     def __call__(self, text):
+        if self.paused:
+            log("alert, not sent because of the pause: " + text)
+        else:
+            self.deliver(text)
+
+    def beat(self, out=subprocess.DEVNULL):
+        p = subprocess.Popen(["curl", "-q", "-fsL", "-m", "10", "-K", "-"], stdin=subprocess.PIPE, stdout=out)
+        p.stdin.write(curl_config(self.set["HEARTBEAT_URL"]).encode())
+        p.stdin.close()
+        return p
+
+    def heartbeat(self, now):
+        if "HEARTBEAT_URL" in self.set and not self.dry_run and now >= self.beat_at:
+            self.beat_at = now + HEARTBEAT_EVERY
+            self.procs.append(("heartbeat", self.beat()))
+
+    def deliver(self, text):
         if self.dry_run:
             print("ALERT", text, flush=True)
             return
@@ -745,8 +870,36 @@ class Channels:
     def reap(self):
         for name, p in [(name, p) for name, p in self.procs if p.poll() is not None]:
             self.procs.remove((name, p))
-            if p.returncode:
+            if name == "heartbeat":
+                if p.returncode != self.beat_code:                # not a line every five minutes
+                    log("heartbeat: " + (f"not sent, curl's exit code {p.returncode}" if p.returncode else "sent"))
+                self.beat_code = p.returncode
+            elif p.returncode:
                 log(f"alert not sent: {name}, exit code {p.returncode}")
+
+
+def pause(text):
+    """allswell --pause 2h, --pause off: leave the running allswell a note of when to send alerts again"""
+    try:
+        if text == "off":
+            if os.path.exists(PAUSE):
+                os.unlink(PAUSE)
+            return print("Alerts are sent as usual.")
+        length = age(text)
+        if length > PAUSE_MOST:
+            raise ValueError("must be 30d or less")
+        end = round(time.time()) + length
+        os.makedirs(os.path.dirname(PAUSE), exist_ok=True)
+        with open(PAUSE + ".tmp", "w") as f:
+            f.write(f"{end}\n")
+            os.fchmod(f.fileno(), 0o644)
+        os.replace(PAUSE + ".tmp", PAUSE)
+    except ValueError as e:
+        sys.exit(f"--pause {text}: {e}")
+    except PermissionError:
+        sys.exit(f"This needs sudo: sudo allswell --pause {text}")
+    print(f"Alerts are paused until {time.strftime('%Y-%m-%d %H:%M', time.localtime(end))}. "
+          "To end the pause: sudo allswell --pause off")
 
 
 # ---- The monitor -------------------------------------------------------------
@@ -758,9 +911,12 @@ class Monitor:
         self.history = History()
         self.channels = Channels(alerts_file, dry_run, conf)
         self.alerts = Alerts(self.channels, conf)
-        # Checks: c["due"] is the monotonic time of the next run, "ok" and "value" the newest result
-        self.checks = [{**c, "due": 0, "ok": None, "value": None} for c in conf.checks]
-        self.todo, self.done = queue.SimpleQueue(), queue.SimpleQueue()    # to and from the thread
+        # Checks: c["due"] is the monotonic time of the next run, "ok" and "value" the newest result,
+        # "since" the time its run began and "by" the thread it runs in
+        self.checks = [{**c, "due": 0, "ok": None, "value": None, "since": None, "by": None} for c in conf.checks]
+        self.todo, self.done, self.checker = queue.SimpleQueue(), queue.SimpleQueue(), None    # to and from the thread
+        self.services, self.drives = Services(conf.services), [Drive(m) for m in conf.mounts]
+        self.sensor = cpu_sensor()
         self.clock = time.time() - time.monotonic()
         hw = sorted(os.listdir(FAN_HWMON)) if os.path.isdir(FAN_HWMON) else []
         self.fan = os.path.join(FAN_HWMON, hw[0]) if hw else None
@@ -775,7 +931,8 @@ class Monitor:
         self.last_at = 0           #   and its monotonic time
         self.boot = read("/proc/sys/kernel/random/boot_id")
         self.past = 0              # get_throttled's "since boot" bits already known
-        self.status = {"services": {}, "throttled": None}
+        self.pause, self.until = None, None          # a pause of the alerts: what was reported before it, and its end
+        self.status = {"services": {}, "throttled": None, "restart": False}
         self.ticks, self.saved, self.errors = 0, time.monotonic(), set()
 
     def attempt(self, job, *args):
@@ -796,6 +953,7 @@ class Monitor:
         if abs(clock - self.clock) > 5:
             self.alerts.shift(round(clock - self.clock))
         self.clock = clock
+        self.attempt(self.check_pause)
         self.attempt(self.sample)
         self.attempt(watchdog)
         if self.ticks % 6 == 0:
@@ -805,12 +963,45 @@ class Monitor:
         if self.alerts.changed or time.monotonic() - self.saved >= 3600:
             self.attempt(self.save)
         self.ticks += 1
+        if self.last_at >= started:
+            self.attempt(self.channels.heartbeat, started)
         self.channels.reap()
 
+    def check_pause(self):
+        """During a pause (--pause) events go to the log only. At its end come the messages about what still holds and
+        about what was reported before the pause and ended in it. What was reported is kept with the history, for a restart."""
+        now, text = round(time.time()), (read(PAUSE) or "").strip()
+        until = int(text) if text.isdecimal() and int(text) > now else None
+        key = lambda e: [e["kind"], e["name"], e["start"]]
+        if until and self.pause is None:
+            log(f"alerts are paused until {time.strftime('%Y-%m-%d %H:%M', time.localtime(until))}")
+            self.pause, self.alerts.changed = [key(e) for e in self.alerts.events if e["end"] is None], True
+        self.channels.paused, self.until = bool(until), until
+        if self.pause is not None and not until:
+            log("the pause of the alerts is over")
+            reported, self.pause, self.alerts.changed = self.pause, None, True
+            for e in self.alerts.events:
+                what = self.conf, e["kind"], e["name"], e["value"]
+                if e["end"] is None:
+                    self.alerts.send(message(*what))
+                elif key(e) in reported:
+                    self.alerts.send(message(*what, e["end"] - e["start"]))
+
+    def start_drives(self):
+        for d in self.drives:
+            threading.Thread(target=d.run, daemon=True).start()
+
+    def start_checks(self):
+        self.checker = threading.Thread(target=self.run_checks, daemon=True)
+        self.checker.start()
+
     def run_checks(self):
-        """The background thread: checks one after another, each may wait for its timeout."""
-        while True:
+        """The background thread: checks one after another, each may wait for its timeout. One that hangs (a file on
+        a drive that does not answer) keeps this thread; collect_checks() then starts another for the rest."""
+        me = threading.current_thread()
+        while self.checker is me:
             c = self.todo.get()
+            c["by"], c["since"] = me, time.monotonic()
             self.done.put((c, self.attempt(CHECKS[c["kind"]], c) or (False, None)))
 
     def collect_checks(self):
@@ -818,11 +1009,16 @@ class Monitor:
         now = time.monotonic()
         while not self.done.empty():
             c, (c["ok"], c["value"]) = self.done.get()
-            kind, name = c["kind"], c["name"]
+            kind, name, c["since"] = c["kind"], c["name"], None
             self.alerts.check(kind, name, not c["ok"], CHECK_FAILS[kind], c["value"])
             settled = c["ok"] and not self.alerts.active(kind, name)
             c["due"] = now + (CHECK_EVERY if settled else CHECK_AGAIN)
         for c in self.checks:
+            if c["since"] is not None and now - c["since"] > CHECK_LATE:
+                c["ok"], c["value"] = False, None
+                self.alerts.check(c["kind"], c["name"], True, CHECK_FAILS[c["kind"]])
+                if c["by"] is self.checker:
+                    self.start_checks()
             if c["due"] <= now:
                 c["due"] = float("inf")                  # until its result is back
                 self.todo.put(c)
@@ -837,7 +1033,7 @@ class Monitor:
                        read(net + "rx_bytes"), read(net + "tx_bytes"), self.conf)
         mem = meminfo(read("/proc/meminfo"))
         load = [float(x) for x in read("/proc/loadavg").split()[:3]]
-        rec = {"load": load[0], "temp": reading(read(THERMAL), 1000),
+        rec = {"load": load[0], "temp": reading(read(self.sensor), 1000),
                "fan": self.fan and reading(read(self.fan + "/fan1_input")),
                "mem": (mem["MemTotal"] - mem["MemAvailable"]) / 1024,
                "avail": mem["MemAvailable"] / 1024,
@@ -848,7 +1044,7 @@ class Monitor:
             self.history.add(t, rec)
             self.history.add_bytes(t, r["sd_bytes"], r["usb_bytes"])
         self.prev = (mono, cur)
-        disks = [disk(m) for m in self.conf.mounts]
+        disks = [d for d in (drive.state() for drive in self.drives) if d]
         pwm = reading(self.fan and read(self.fan + "/pwm1"))
         self.last = {"t": t, "point": {"t": t, **{f: rnd(f, rec.get(f)) for f in FIELDS}},
                      "load": load, "pwm": pwm and round(pwm),
@@ -869,11 +1065,14 @@ class Monitor:
             self.alerts.check("disk", m, None if pct is None else pct >= limits["disk"], DISK_FOR // STEP, pct)
 
     def check_status(self):
-        services = unit_states(SLICE, self.conf.services)
+        services = self.services.states()
         raw = throttled(run(["vcgencmd", "get_throttled"]))
-        self.status = {"services": services, "throttled": raw}
+        restart = os.path.exists("/run/reboot-required")          # Debian's and Ubuntu's sign; elsewhere there is none
+        self.status = {"services": services, "throttled": raw, "restart": restart}
+        self.alerts.check("restart", "", restart, 1 if self.alerts.active("restart", "") else RESTART_FOR // 60)
         for svc, state in services.items():
-            self.alerts.check("service", svc, state != "active", SERVICE_CHECKS)
+            bad = state != "active"
+            self.alerts.check("service", svc, bad if bad or self.services.settled(svc) else None, SERVICE_CHECKS)
         self.alerts.check("throttled", "", None if raw is None else bool(raw & THROTTLED_NOW), 1, raw)
         if raw is not None:
             past = raw >> 16 & 0xF
@@ -886,8 +1085,8 @@ class Monitor:
 
     def api(self):
         if not self.last:
-            return {"step": STEP, "starting": True, "disk": self.conf.disk}
-        return {"step": STEP, "age": round(time.monotonic() - self.last_at),
+            return {"step": STEP, "starting": True, "version": VERSION, "disk": self.conf.disk}
+        return {"step": STEP, "version": VERSION, "paused": self.until, "age": round(time.monotonic() - self.last_at),
                 **self.last, **self.status, "days": self.history.days,
                 "interface": self.interface, "disk": self.conf.disk, "usb": self.usb_name, "has": self.has,
                 "limits": self.conf.limits,
@@ -902,6 +1101,7 @@ class Monitor:
     def save(self):
         self.saved, self.alerts.changed = time.monotonic(), False
         rest = {"v": 1, "saved": round(time.time()), "events": self.alerts.events, "past": [self.boot, self.past],
+                "pause": self.pause,
                 "alerts": {}}          # the version before the event log loads nothing without it
         tmp = self.path + ".tmp"
         with open(tmp, "wb") as f:
@@ -941,7 +1141,7 @@ class Monitor:
         for e in events:                     # nothing would end the event of a name gone from the settings
             if e["end"] is None and e["name"] not in names.get(e["kind"], [""]):
                 e["end"] = max(e["start"], data["saved"])
-        self.alerts.events = events
+        self.alerts.events, self.pause = events, data.get("pause")
         boot, past = data.get("past", (None, 0))
         if boot == self.boot:
             self.past = past
@@ -955,9 +1155,25 @@ class Monitor:
 
 CTYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
           ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
-REASONS = {200: "OK", 304: "Not Modified", 400: "Bad Request", 404: "Not Found",
+REASONS = {200: "OK", 304: "Not Modified", 400: "Bad Request", 403: "Forbidden", 404: "Not Found",
            405: "Method Not Allowed", 500: "Internal Server Error"}
 CSP = "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
+
+# Endings of names that only a home network gives out, so that nobody can point one from outside at this machine
+HOME = ("local", "localhost", "lan", "home", "home.arpa", "internal", "localdomain", "fritz.box")
+
+
+def loopback(ip):
+    return ip == "::1" or ip.removeprefix("::ffff:").startswith("127.")
+
+
+def foreign(host, own):
+    """The name in the Host header if it is neither an address, nor a name of a home network, nor in the setting hosts.
+    A web page could point a name of its own at this machine (DNS rebinding) and read the answers in a visitor's browser."""
+    name = re.sub(r":\d*$", "", host.lower()).rstrip(".")
+    fine = "." not in name or re.fullmatch(r"[\d.]+|\[[\da-f:.]+\]", name) or name.endswith(tuple("." + h for h in HOME)) or name in own
+    return None if fine else name
 
 
 def reply(status, body=b"", ctype="text/plain; charset=utf-8", cache="no-store",
@@ -1002,7 +1218,7 @@ class Http:
                 self.static[path] = (ctype, body, f"{zlib.crc32(body):08x}-{len(body)}")
         sel.register(self.sock, selectors.EVENT_READ, self.accept)
 
-    def respond(self, head):
+    def respond(self, head, peer):
         lines = head.split(b"\r\n\r\n", 1)[0].decode("latin-1").split("\r\n")
         parts = lines[0].split()
         if len(parts) != 3:
@@ -1012,6 +1228,11 @@ class Http:
             return reply(405)
         hdrs = {k.strip().lower(): v.strip() for k, _, v in (h.partition(":") for h in lines[1:])}
         gz, h = "gzip" in hdrs.get("accept-encoding", ""), method == "HEAD"
+        name = None if loopback(peer) else foreign(hdrs.get("host", ""), self.mon.conf.hosts)
+        if name:
+            name = name if re.fullmatch(r"[\w.-]{1,253}", name) else "the.name"
+            return reply(403, f"allswell does not know the name {name}. If it is yours, add this line to [allswell] in "
+                         f"{CONFIG}:\n\nhosts = {name}\n\nThen: sudo systemctl restart allswell\n".encode(), head=h)
         path, _, query = target.partition("?")
         args = dict(p.partition("=")[::2] for p in query.split("&"))
         json_type = "application/json"
@@ -1031,14 +1252,14 @@ class Http:
 
     def accept(self, sock, _events):
         try:
-            conn, _ = sock.accept()
+            conn, peer = sock.accept()
         except OSError:
             return
         if len(self.conns) >= 32:
             conn.close()
             return
         conn.setblocking(False)
-        self.conns[conn] = [b"", b"", time.monotonic() + 10]   # request, reply left, deadline
+        self.conns[conn] = [b"", b"", time.monotonic() + 10, peer[0]]   # request, reply left, deadline, address
         self.sel.register(conn, selectors.EVENT_READ, self.io)
 
     def io(self, conn, _events):
@@ -1052,7 +1273,7 @@ class Http:
                 if b"\r\n\r\n" not in st[0]:
                     return
                 try:
-                    st[1] = memoryview(self.respond(st[0]))
+                    st[1] = memoryview(self.respond(st[0], st[3]))
                 except Exception as e:                 # a bug in one reply must not stop the loop
                     log(f"error in reply: {type(e).__name__}: {e}")
                     st[1] = memoryview(reply(500))
@@ -1079,29 +1300,49 @@ def test_alert(conf, alerts_file):
     """Send one message to every channel and wait for the answers."""
     channels = Channels(alerts_file, False, conf)
     channels(message(conf, "test"))
-    failed = not channels.procs
+    failed = not channels.procs and "HEARTBEAT_URL" not in channels.set
     for name, p in channels.procs:
         code = p.wait()
         print(f"{name}: " + (f"NOT sent, exit code {code}" if code else "sent"), flush=True)
         failed = failed or code != 0
+    if "HEARTBEAT_URL" in channels.set:
+        p = channels.beat(subprocess.PIPE)
+        answer, code = " ".join(p.stdout.read(200).decode(errors="replace").split()), p.wait()
+        p.stdout.close()
+        print("heartbeat: " + (f"NOT sent, exit code {code}" if code else f"sent, the answer: {answer}"), flush=True)
+        failed = failed or code != 0
     return int(failed)
+
+
+def cannot_listen(where, e):
+    port, change = where.rpartition(":")[2], f"set another one in {CONFIG}: listen = :8091 under [allswell]"
+    if e.errno == errno.EADDRINUSE:
+        return f"port {port} is taken by another program (Beszel's hub uses 8090 too); {change}"
+    if e.errno in (errno.EACCES, errno.EPERM):
+        return f"port {port} is not allowed: allswell runs without rights to ports below 1024; {change}"
+    return f"cannot listen on {where}: {e.strerror}"
 
 
 def main(argv):
     cred = os.environ.get("CREDENTIALS_DIRECTORY")
     opts = {"--config": CONFIG if os.path.exists(CONFIG) else None,
-            "--alerts": os.path.join(cred, "alerts") if cred else ALERTS, "--listen": ":8090",
-            "--state": os.environ.get("STATE_DIRECTORY", "/var/lib/allswell"),
+            "--alerts": os.path.join(cred, "alerts") if cred else ALERTS, "--listen": None,
+            "--state": os.environ.get("STATE_DIRECTORY", "/var/lib/allswell"), "--pause": None,
             "--static": os.path.join(os.path.dirname(os.path.realpath(__file__)), "static")}
+    if "--version" in argv:
+        return print(f"allswell {VERSION}")
     dry, only_check, test = (flag in argv for flag in ("--dry-run-alerts", "--check-config", "--test-alert"))
     args = [a for a in argv if a not in ("--dry-run-alerts", "--check-config", "--test-alert")]
     if len(args) % 2 or any(k not in opts for k in args[::2]):
         sys.exit(__doc__)
     opts.update(zip(args[::2], args[1::2]))
+    if opts["--pause"] is not None:
+        return pause(opts["--pause"])
     try:
         conf = load_config(opts["--config"])
     except ConfigError as e:
         sys.exit(str(e))
+    where = opts["--listen"] or conf.listen
     if only_check:
         print(f"{opts['--config'] or 'no settings file'}: OK, {len(conf.services)} services, {len(conf.checks)} checks")
         return
@@ -1111,9 +1352,13 @@ def main(argv):
 
     mon = Monitor(opts["--state"], dry, conf, opts["--alerts"])
     mon.load()
-    threading.Thread(target=mon.run_checks, daemon=True).start()
     sel = selectors.DefaultSelector()
-    http = Http(opts["--listen"], mon, opts["--static"], sel)
+    try:
+        http = Http(where, mon, opts["--static"], sel)
+    except OSError as e:
+        sys.exit(cannot_listen(where, e))
+    mon.start_drives()
+    mon.start_checks()
     wake_r, wake_w = socket.socketpair()
     for s in (wake_r, wake_w):
         s.setblocking(False)
@@ -1122,7 +1367,7 @@ def main(argv):
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.append(1))
     sel.register(wake_r, selectors.EVENT_READ, lambda s, _: s.recv(64))
-    log(f"allswell started: listening on {opts['--listen']}, state in {opts['--state']}"
+    log(f"allswell started: listening on {where}, state in {opts['--state']}"
         + (", alerts dry-run" if dry else ""))
 
     next_tick = time.monotonic() + (-time.time()) % STEP    # on the wall clock's 10 s

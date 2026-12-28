@@ -127,6 +127,7 @@ function trouble({ kind, name: id, value: v, unit }) {
     case "throttled": return tr("ev_value", { name: tr("power"), v: v ? bits(v) : tr("pw_limit") });
     case "dip": return tr("ev_dip", { list: bits(v) });
     case "reboot": return tr("ev_reboot");
+    case "restart": return tr("restart");
     case "sample": return tr("ev_sample");
     case "file": return v == null ? tr("ev_missing", { name }) : v.age ? tr("ev_old", { name, d: uptime(v.age) })
       : tr("ev_value", { name, v: amount(v, unit) });
@@ -142,7 +143,7 @@ function renderEvents(a, active) {
     li.append(el("time", fullFmt.format(at), { datetime: at.toISOString() }), el("span", e.text, { class: "what" }),
       el("span", e.end == null ? tr("ev_on", { d: uptime(Math.max(1, a.t - e.start)) })
         : e.end > e.start ? uptime(e.end - e.start) : "", { class: "length" }));
-    li.dataset.state = e.end == null ? "bad" : "";
+    li.dataset.state = active.includes(e) ? "bad" : "";
     return li;
   };
   first.replaceChildren(...(a.events.length ? a.events.slice(0, shown).map(row) : [el("li", tr("ev_none"), { class: "none" })]));
@@ -223,7 +224,7 @@ function render(a) {
 
   const unit = (e) => a.checks.find((c) => c.kind === e.kind && c.name === e.name)?.unit;
   a.events.forEach((e) => (e.text = trouble({ ...e, unit: unit(e) })));
-  const active = a.events.filter((e) => e.end == null);
+  const active = a.events.filter((e) => e.end == null && e.kind !== "restart");      // that one is a note, not an alarm
   renderEvents(a, active);
 
   // The verdict
@@ -262,7 +263,10 @@ function render(a) {
     up();
   }
   document.title = `${HOST}: ` + lc($("#verdict").textContent);
+  $("#notes").replaceChildren(...[a.paused && tr("paused", { time: fullFmt.format(a.paused * 1000) }), a.restart && tr("restart")]
+    .filter(Boolean).map((text) => el("li", text)));
   $("#updated").textContent = tr("updated", { time: secFmt.format(a.t * 1000) });
+  $("#version").textContent = `allswell ${a.version}`;
 }
 
 function renderError(err) {

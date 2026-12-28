@@ -269,6 +269,7 @@ main {
 #summary .line { display: block; }
 #summary b { color: var(--ink); font-weight: var(--label-weight); font-variant-numeric: tabular-nums; }
 [data-style="term"] #summary b { color: var(--value); }
+#notes:not(:empty) { margin-block-start: 0.5rem; }
 
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
 .seg {
@@ -598,7 +599,10 @@ html[data-i18n="pending"] body { visibility: hidden; }
 .u-legend .u-series { padding: 0 0.5rem 0 0; }
 .u-legend .u-series > * { padding: 2px 3px 2px 0; }
 
-footer { padding-block-start: 1rem; font-size: 0.875rem; color: var(--ink-2); }
+footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1.5rem; padding-block-start: 1rem; font-size: 0.875rem; color: var(--ink-2); }
+footer a { display: inline-flex; align-items: center; min-block-size: var(--target); color: inherit; }
+footer a:hover { color: var(--ink); }
+footer a:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
 
 .visually-hidden {
   position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden;

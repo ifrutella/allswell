@@ -1,7 +1,7 @@
 # Where allswell sends its alerts: one channel or several, each line NAME="value". Without any, alerts
 # are only in journalctl -u allswell. This file holds tokens: only root may read it (mode 600).
 # After a change: sudo systemctl restart allswell
-# To try it:      sudo python3 /usr/local/lib/allswell/allswell.py --test-alert
+# To try it:      sudo allswell --test-alert
 
 # Telegram: the token from @BotFather and the id of your chat with the bot
 #TELEGRAM_TOKEN="1234567890:AA..."
@@ -14,3 +14,8 @@
 # A command that gets the text on its stdin. It runs as allswell's own user inside the sandbox of
 # allswell.service (no sudo, no /home, the disks read-only) and has 60 seconds
 #COMMAND="/usr/local/bin/my-alert"
+
+# Heartbeat: allswell cannot say that the whole machine is down, a service outside can. allswell opens this address
+# every 5 minutes, and the service sends you a message when that stops: a check of healthchecks.io (period 5 minutes,
+# grace time 10 minutes) or a monitor of the type Push in Uptime Kuma on another machine (heartbeat interval 600)
+#HEARTBEAT_URL="https://hc-ping.com/your-uuid-here"

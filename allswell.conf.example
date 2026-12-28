@@ -18,6 +18,12 @@
 # system disk and second disk of the charts, as in /proc/diskstats (default: the disk of / and the next one)
 #disk = mmcblk0
 #usb = sda
+# where the page is: a port on every address of this machine, or one address and a port. For a reverse proxy
+# on this machine: 127.0.0.1:8090
+#listen = :8090
+# the page answers to addresses, to names without a dot and to names of a home network (pi.local, nas.lan), so that a
+# web page elsewhere cannot read it. Name the other ones here, for example that of a proxy on another machine
+#hosts = pi.example.com
 
 # The look of the page in browsers where you have not changed it yourself (with the gear button).
 # At the bottom of that dialog are these lines for the look you see, ready to copy
