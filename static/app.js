@@ -8,15 +8,30 @@ const SPANS = { "1h": 3600, "24h": 86400, "7d": 604800, "30d": 2592000 };
 const REFETCH = { "1h": 0, "24h": 60, "7d": 600, "30d": 600 }; // s; 1h appends live points
 const BITS = [[1, "bit_volt"], [2, "bit_freq"], [4, "bit_thr"], [8, "bit_soft"]];
 const CHARTS = [
-  // [key, label key in i18n.js, colour slot, line: "max" thin dashed, "dash" dashed, none solid]
-  { id: "t-cpu", d: 1, floor: 5, series: [["cpu", "s_avg", 1], ["cpu_max", "s_max", 1, "max"]] },
-  { id: "t-temp", d: 1, series: [["temp", "s_temp_avg", 1], ["temp_max", "s_max", 1, "max"]] },
-  { id: "t-mem", d: 0, floor: 10, series: [["mem", "s_used", 1], ["swap", "s_swap", 2, "dash"]] },
-  { id: "t-disk", d: 1, floor: 1, series: [["sd", "s_sd", 1]] },    // USB is in the note: its nightly
+  // [key, label key in i18n.js, colour slot, line: "max" thin dashed, "dash" dashed, none solid]; what: see unitOf()
+  { id: "t-cpu", what: "cpu", floor: 5, series: [["cpu", "s_avg", 1], ["cpu_max", "s_max", 1, "max"]] },
+  { id: "t-temp", what: "temp", series: [["temp", "s_temp_avg", 1], ["temp_max", "s_max", 1, "max"]] },
+  { id: "t-mem", what: "mem", floor: 10, series: [["mem", "s_used", 1], ["swap", "s_swap", 2, "dash"]] },
+  { id: "t-disk", what: "disk", floor: 1, series: [["sd", "s_sd", 1]] },    // USB is in the note: its nightly
   //   copy (~17 000 kB/s) would flatten SD (~3 kB/s) on a shared scale
-  { id: "t-net", d: 1, floor: 1, series: [["rx", "s_rx", 1], ["tx", "s_tx", 2, "dash"]] },
-  { id: "t-fan", d: 0, floor: 100, series: [["fan", "u_rpm", 1]] },
+  { id: "t-net", what: "net", floor: 1, series: [["rx", "s_rx", 1], ["tx", "s_tx", 2, "dash"]] },
+  { id: "t-fan", what: "fan", floor: 100, series: [["fan", "u_rpm", 1]] },
 ];
+// The units (names from i18n.js) with d decimals. /api has °C, %, kB/s, MB and GB; k and plus make the first unit of them. A number
+// that reaches `from` goes on to the next unit, `step` times as large and with one decimal.
+const SCALES = {
+  cpu: { units: ["%"], d: 1 },
+  c: { units: ["°C"], d: 1 },
+  f: { units: ["°F"], d: 1, k: 1.8, plus: 32 },
+  fan: { units: ["u_rpm"], d: 0 },
+  bytes: { units: ["u_kbs", "u_mbs", "u_gbs"], d: 1, step: 1024, from: 1000 },
+  bits: { units: ["u_kbit", "u_mbit", "u_gbit"], d: 1, k: 8.192, step: 1000, from: 1000 },      // a kB is 1024 bytes
+  mem: { units: ["u_mb", "u_gb", "u_tb"], d: 0, step: 1024, from: 10000 },
+  bigmem: { units: ["u_mb", "u_gb", "u_tb"], d: 0, step: 1024, from: 1000 },
+  day: { units: ["u_mb", "u_gb", "u_tb"], d: 1, step: 1024, from: 10000 },
+  space: { units: ["u_gb", "u_tb"], d: 0, step: 1024, from: 10000 },
+};
+const CLOCKS = { 24: { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }, 12: { hour: "numeric", minute: "2-digit", hourCycle: "h12" } };
 const HEIGHT = 140;
 const RECENT = 10;     // events shown at once; the older ones unfold
 // y gridline steps: only 1, 2 and 5 times a power of ten, so tickDecimals() prints every label
@@ -24,13 +39,13 @@ const RECENT = 10;     // events shown at once; the older ones unfold
 const Y_INCRS = [-2, -1, 0, 1, 2, 3, 4, 5, 6].flatMap((e) => [1, 2, 5].map((m) => +(m + "e" + e)));
 
 // The labels of the system disk when it is not an SD card
-const NOT_SD = { s_sd: "s_sys", u_kbs_sd: "u_kbs_sys", days: "days_sys", c_sd_mb: "c_sys_mb" };
+const NOT_SD = { s_sd: "s_sys", to_sd: "to_sys", days: "days_sys" };
 // allswell puts the name of the machine into the title; the demo has a title of its own and the name beside it
 const TITLE = document.title, HOST = document.documentElement.dataset.host ?? TITLE;
 
 const $ = (s) => document.querySelector(s);
-// The page language (theme.js keeps the choice): strings from i18n.js, numbers and dates in its locale.
-let lang, dict, nfs, anyFmt, timeFmt, secFmt, dayFmt, fullFmt, listFmt;
+// What is chosen (theme.js keeps it): strings from i18n.js, numbers and dates in the locale of the language, units, clock.
+let chosen, lang, dict, nfs, anyFmt, timeFmt, secFmt, dayFmt, fullFmt, listFmt;
 // tr(key, { name: value }) is the chosen language's string with its {name} placeholders filled, {host} by itself.
 // A value that already ends in a full stop (German "Min.") takes the place of the template's own.
 const stop = (value, after) => (/\.$/.test(value) && after.startsWith(".") ? after.slice(1) : after);
@@ -38,15 +53,18 @@ const tr = (key, vars = {}) => dict[key].replace(/\{(\w+)\}(\.?)/g, (m, k, dot) 
   const v = k === "host" ? iso(HOST) : vars[k];
   return v + stop(String(v), dot);
 });
-const trDisk = (key) => tr(NOT_SD[key] && !/^mmcblk/.test(api?.disk ?? "mmcblk") ? NOT_SD[key] : key);
+const trDisk = (key, vars) => tr(NOT_SD[key] && !/^mmcblk/.test(api?.disk ?? "mmcblk") ? NOT_SD[key] : key, vars);
 // A heading inside a sentence: first letter only, never an acronym (CPU) or a German noun.
 const lc = (s) => (lang === "de" || /^\p{Lu}{2}/u.test(s) ? s : s[0].toLocaleLowerCase(dict._locale) + s.slice(1));
 const sentences = (...parts) => parts.filter(Boolean).join(dict._sep);
+// Lines for `content` in style.css, which keeps room for the widest of them
+const room = (lines) => `"${lines.join("\\a ")}"`;
 
 function setLang() {
-  lang = allswellSettings.get().lang;
+  chosen = allswellSettings.get();
+  lang = chosen.lang;
   dict = allswellI18n[lang];
-  const loc = dict._locale, hm = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };   // 24 h keeps axis labels short
+  const loc = dict._locale, hm = CLOCKS[chosen.clock];
   nfs = [0, 1, 2].map((d) => new Intl.NumberFormat(loc, { minimumFractionDigits: d, maximumFractionDigits: d }));
   anyFmt = new Intl.NumberFormat(loc, { maximumFractionDigits: 2 });
   timeFmt = new Intl.DateTimeFormat(loc, hm);
@@ -54,23 +72,34 @@ function setLang() {
   dayFmt = new Intl.DateTimeFormat(loc, { day: "numeric", month: "short" });
   fullFmt = new Intl.DateTimeFormat(loc, { day: "numeric", month: "short", ...hm });
   listFmt = new Intl.ListFormat(loc, { type: "conjunction" });
-  // the longer date of this month and the last: style.css keeps its room in the legends
-  const now = new Date(), dates = [0, 1].map((back) => fullFmt.format(new Date(now.getFullYear(), now.getMonth() - back, 28, 20, 0)));
-  document.documentElement.style.setProperty("--when", JSON.stringify(dates.sort((a, b) => b.length - a.length)[0]));
+  // the longest dates of this month and the last: style.css keeps their room in the legends
+  const now = new Date(), dates = [0, 1].flatMap((back) => [10, 22].map((h) => fullFmt.format(new Date(now.getFullYear(), now.getMonth() - back, 28, h, 0))));
+  document.documentElement.style.setProperty("--when", room(dates));
   delete document.documentElement.dataset.i18n;     // theme.js hid the page until its text is in place
   document.querySelectorAll("[data-i18n]").forEach((e) => (e.textContent = tr(e.dataset.i18n)));
   document.querySelectorAll("[data-i18n-label]").forEach((e) => {
     e.setAttribute("aria-label", tr(e.dataset.i18nLabel));
     if (e.title) e.title = tr(e.dataset.i18nLabel);       // the gear button's hover hint
   });
+  for (const [c, format] of Object.entries(CLOCKS)) $("#clock-" + c).textContent = new Intl.DateTimeFormat(loc, format).format(new Date(2026, 0, 1, 16, 30));
 }
 
 const fmt = (v, d = 0) => (v == null ? "—" : nfs[d].format(v));
 const mb = (bytes) => bytes / 1048576;
-const gb = (bytes) => fmt(bytes / 1073741824, bytes < 10737418240 ? 1 : 0) + " " + tr("u_gb");
+
+// The unit for a reading of `what` (a chart, "day": written in a day, "space": on a disk), or for several with this maximum:
+// its name, its decimals, to(reading) and back(number)
+function unitOf(what, max) {
+  const scale = what === "temp" ? chosen.temperature : what === "net" ? chosen.network : what === "disk" ? "bytes"
+    : what === "mem" && api?.mem_total >= SCALES.mem.from ? "bigmem" : what;      // so the free memory of a big machine does not hop between MB and GB
+  let { units, d, k = 1, plus = 0, step, from } = SCALES[scale], i = 0;
+  for (; i < units.length - 1 && max * k >= from; i++) [k, d] = [k / step, 1];
+  return { name: units[i], d, to: (v) => (v == null ? null : v * k + plus), back: (n) => (n == null ? null : (n - plus) / k) };
+}
+const nameOf = (u) => dict[u.name] ?? u.name;
 
 let range = ["1h", "24h", "7d", "30d"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "1h";
-let hist = null, histAt = 0, api = null, lastOk = 0, timer = 0, daysKey = "", old = false;
+let hist = null, histAt = 0, api = null, failed = null, lastOk = 0, timer = 0, daysKey = "", old = false;
 const charts = {};
 
 // A machine that is off does not refuse, it stays silent, and a browser alone waits for more than a minute
@@ -121,13 +150,24 @@ function tile(id, value, unit, note, state = "") {
   t.dataset.state = state;
 }
 
+const space = (bytes) => text("space", bytes / 1073741824, bytes < 10737418240 ? 1 : undefined);
 const bits = (x) => listFmt.format(BITS.filter(([b]) => x & b).map(([, k]) => tr(k)));
 
 // A path, a name or a number with its unit keeps its own order inside right-to-left text.
 const iso = (s) => "\u2068" + s + "\u2069";
 
-// A value of a [file ...] check: a number with its unit, or the text found in place of a number.
-const amount = (v, unit) => iso(typeof v === "string" ? `"${v}"` : anyFmt.format(v) + (unit ? " " + unit : ""));
+// A reading of `what` with its unit
+const text = (what, v, d) => {
+  const u = unitOf(what, v);
+  return iso(fmt(u.to(v), d ?? u.d) + " " + nameOf(u));
+};
+
+// A value of a [file ...] check: a number with its unit (°C as chosen), or the text found in place of a number.
+const amount = (v, unit) => {
+  if (typeof v === "string") return iso(`"${v}"`);
+  const f = unit === "°C" && chosen.temperature === "f";
+  return iso(anyFmt.format(f ? +unitOf("temp").to(v).toFixed(1) : v) + (unit ? " " + (f ? "°F" : unit) : ""));
+};
 
 // What is wrong, for an event or a failing check: {kind, name, value} as the daemon gives them.
 function trouble({ kind, name: id, value: v, unit }) {
@@ -136,8 +176,8 @@ function trouble({ kind, name: id, value: v, unit }) {
     case "service": return tr("ev_service", { name });
     case "mount": return tr("disk_missing", { mount: name });
     case "disk": return tr("ev_full", { name, v: fmt(v) });
-    case "temp": return tr("ev_value", { name: tr("temp"), v: iso(fmt(v) + " °C") });
-    case "ram": return tr("ev_value", { name: tr("mem"), v: fmt(v) + " " + tr("u_mb_free") });
+    case "temp": return tr("ev_value", { name: tr("temp"), v: text("temp", v, 0) });
+    case "ram": return tr("ev_value", { name: tr("mem"), v: tr("mem_free", { unit: text("mem", v) }) });
     case "throttled": return tr("ev_value", { name: tr("power"), v: v ? bits(v) : tr("pw_limit") });
     case "dip": return tr("ev_dip", { list: bits(v) });
     case "reboot": return tr("ev_reboot");
@@ -183,18 +223,21 @@ function render(a) {
   const today = days.at(-1), yesterday = days.at(-2);
 
   tile("t-cpu", fmt(p.cpu, 1), "%", tr("cpu_note", { v: a.load.map((x) => fmt(x, 2)).join(" · ") }));
-  tile("t-temp", fmt(p.temp, 1), "°C", tr("temp_note", { t: fmt(lim.temp) }),
+  const heat = unitOf("temp");
+  tile("t-temp", fmt(heat.to(p.temp), heat.d), heat.name, tr("temp_note", { t: amount(lim.temp, "°C") }),
     p.temp >= lim.temp ? "bad" : p.temp >= lim.temp - 5 ? "warn" : "");
-  tile("t-mem", fmt(p.avail), tr("u_mb_free"),
-    tr("mem_note", { total: fmt(a.mem_total), swap: fmt(p.swap), swap_total: fmt(a.swap_total) }),
+  const free = unitOf("mem", p.avail), swap = unitOf("mem", p.swap), alike = !p.swap || swap.name === unitOf("mem", a.swap_total).name;
+  tile("t-mem", fmt(free.to(p.avail), free.d), tr("mem_free", { unit: nameOf(free) }),
+    tr("mem_note", { total: text("mem", a.mem_total), swap: alike ? fmt(swap.to(p.swap), swap.d) : text("mem", p.swap), swap_total: text("mem", a.swap_total) }),
     p.avail < lim.ram ? "bad" : p.avail < 2 * lim.ram ? "warn" : "");
   const used = Math.round((24 * (a.mem_total - p.avail)) / a.mem_total);     // the term theme's ■□ bar
   $("#t-mem .membar").replaceChildren("■".repeat(used), el("span", "□".repeat(24 - used)));
-  const written = { today: today && fmt(mb(today[1]), 1), yesterday: yesterday && fmt(mb(yesterday[1]), 1) };
-  tile("t-disk", fmt(p.sd, 1), trDisk("u_kbs_sd"), [!today ? "" : yesterday ? tr("disk_two", written)
-    : tr("disk_today", written), a.usb && tr("disk_usb", { name: a.usb, v: fmt(p.usb, 1) }).replaceAll(" ", "\u00a0").replace("/", "/\u2060")].filter(Boolean).join("; "));
+  const written = { today: today && text("day", mb(today[1])), yesterday: yesterday && text("day", mb(yesterday[1])) }, speed = unitOf("disk", p.sd);
+  tile("t-disk", fmt(speed.to(p.sd), speed.d), trDisk("to_sd", { unit: nameOf(speed) }), [!today ? "" : yesterday ? tr("disk_two", written)
+    : tr("disk_today", written), a.usb && `${a.usb} ${text("disk", p.usb)}`.replaceAll(" ", "\u00a0").replace("/", "/\u2060")].filter(Boolean).join("; "));
   $("#t-net h2").textContent = tr("net") + " " + a.interface;
-  tile("t-net", `↓ ${fmt(p.rx, 1)}  ↑ ${fmt(p.tx, 1)}`, tr("u_kbs"), tr("net_note"));
+  const net = unitOf("net", Math.max(p.rx, p.tx)), short = (v) => fmt(net.to(v), net.to(v) < 100 ? net.d : 0);      // two numbers on one line
+  tile("t-net", `↓ ${short(p.rx)}  ↑ ${short(p.tx)}`, nameOf(net), tr("net_note"));
   tile("t-fan", fmt(p.fan), tr("u_rpm"), a.pwm == null ? "" : tr("fan_note", { v: fmt((100 * a.pwm) / 255) }));
 
   const power = $("#s-power");
@@ -213,7 +256,7 @@ function render(a) {
       return li;
     }
     const line = el("div", null, { class: "line" });
-    line.append(el("span", `${d.mount} ${fmt(d.pct)}\u00a0%`, { dir: "ltr" }), el("span", tr("disk_free", { free: gb(d.free), total: gb(d.total) })));
+    line.append(el("span", `${d.mount} ${fmt(d.pct)}\u00a0%`, { dir: "ltr" }), el("span", tr("disk_free", { free: space(d.free), total: space(d.total) })));
     const bar = el("div", null, { class: "bar", "aria-hidden": "true" });
     const fill = el("span");
     fill.style.inlineSize = `${Math.min(100, d.pct)}%`;
@@ -287,6 +330,7 @@ function render(a) {
 }
 
 function renderError(err) {
+  failed = err;
   $(".top").dataset.state = "bad";
   $("#verdict").textContent = tr("v_down");
   $("#summary").textContent = err.status ? sentences(tr("err_http", { status: err.status }), tr("retry"))
@@ -328,33 +372,48 @@ function ySize(font) {
   };
 }
 
-function baseOpts(width) {
+// The label of the highest gridline names the unit.
+function baseOpts(width, unit) {
   const css = getComputedStyle(document.documentElement);
   const v = (n) => css.getPropertyValue(n).trim();
   const axis = { stroke: v("--ink-2"), grid: { stroke: v("--rule"), width: 1 }, ticks: { show: false },
                  font: `12px ${v("--text")}` };
+  measure.font = axis.font;
+  const half = Math.ceil(measure.measureText(timeFmt.format(new Date(2026, 0, 1, 22, 0))).width / 2);      // of the last label: "10:00 p. m." is wide
   return {
     color: (n) => v(`--series-${n}`),
     opts: {
       width, height: HEIGHT,
-      padding: [6, 30, 0, 0],
+      padding: [6, Math.max(30, half + 1), 0, 0],
       cursor: { drag: { x: false, y: false }, points: { size: 8, width: 2 } },
       legend: { markers: { dash: (u, i) => (u.series[i].dash ? "dashed" : "solid") } },
       axes: [
         { ...axis, size: 30, space: 84, values: (u, splits, ai, space, incr) =>
             splits.map((s) => (incr >= 86400 ? dayFmt : incr < 60 ? secFmt : timeFmt).format(s * 1000)) },
         { ...axis, size: ySize(axis.font), space: 28, incrs: Y_INCRS,
-          values: (u, splits) => splits.map((s) => fmt(s, tickDecimals(splits))) },
+          values: (u, splits) => splits.map((s, i) => fmt(s, tickDecimals(splits)) + (i === splits.length - 1 ? " " + nameOf(unit) : "")) },
       ],
     },
   };
 }
 
+// The unit of a chart, the one its largest reading asks for. write() is for the legend: the number alone, or each with a
+// unit that suits it where these differ, so that 3 kB/s is not 0.0 because the chart reaches 20 MB/s.
+function chartUnit(what, cols, named) {
+  const all = cols.flat().filter((v) => v != null), unit = unitOf(what, Math.max(0, ...all)), largest = {};
+  for (const v of all) {
+    const { name } = unitOf(what, v);
+    largest[name] = Math.max(largest[name] ?? 0, v);
+  }
+  named ||= Object.keys(largest).length > 1;
+  return { ...unit, named, largest: Object.values(largest), write: (v) => (named ? text(what, v) : fmt(unit.to(v), unit.d)) };
+}
+
 // The legend shows the value under the cursor, or the newest value when the cursor is away.
-function legendValue(d) {
+function legendValue(unit) {
   return (u, v, si, idx) => {
     if (idx == null) v = u.data[si].findLast((x) => x != null);
-    return fmt(v, d);
+    return unit.write(unit.back(v));
   };
 }
 
@@ -362,37 +421,41 @@ function plotWidth(t) {
   return Math.max(200, t.querySelector(".plot").clientWidth);
 }
 
-function describe(box, t, label, data, d) {
+function describe(box, t, label, data, what, unit) {
   const vals = data[1].filter((v) => v != null);
-  box.style.setProperty("--widest", JSON.stringify(fmt(Math.max(...data.slice(1).flat()), d)));
+  box.style.setProperty("--widest", room(unit.largest.map(unit.write)));
   box.setAttribute("role", "img");
   box.setAttribute("aria-label", vals.length
-    ? tr("c_aria", { title: t.querySelector("h2").textContent, label: trDisk(label), now: fmt(vals.at(-1), d),
-        min: fmt(Math.min(...vals), d), max: fmt(Math.max(...vals), d) })
+    ? tr("c_aria", { title: t.querySelector("h2").textContent, label: trDisk(label), now: text(what, vals.at(-1)),
+        min: text(what, Math.min(...vals)), max: text(what, Math.max(...vals)) })
     : tr("no_data"));
 }
+
+function readings(spec, h) {
+  const series = spec.series.filter(([key]) => key in h), data = columns(h, series.map(([key]) => key));
+  return { series, data, unit: chartUnit(spec.what, data.slice(1)) };
+}
+const inUnit = ([t, ...cols], unit) => [t, ...cols.map((c) => c.map(unit.to))];
 
 function lineChart(spec, h) {
   const t = document.getElementById(spec.id), box = t.querySelector(".plot");
   charts[spec.id]?.destroy();
   delete charts[spec.id];
-  const series = spec.series.filter(([key]) => key in h);
   if (h.t.length < 2) {
     box.replaceChildren(el("p", tr("c_empty"), { class: "empty" }));
     return;
   }
   box.replaceChildren();
-  const { color, opts } = baseOpts(plotWidth(t));
+  const { series, data, unit } = readings(spec, h), { color, opts } = baseOpts(plotWidth(t), unit);
   opts.scales = { x: { time: true, range: (u, min, max) => [max - SPANS[h.range], max] }, y: { range: (u, min, max) =>
-    spec.floor == null ? [Math.floor(min - 1), Math.ceil(max + 1)] : [0, Math.max(spec.floor, max * 1.1)] } };
+    spec.floor == null ? [Math.floor(min - 1), Math.ceil(max + 1)] : [0, Math.max(unit.to(spec.floor), max * 1.1)] } };
   opts.series = [{ label: tr("c_time"), value: (u, ts) => (ts == null && !old ? tr("c_now") : fullFmt.format((ts ?? u.data[0].at(-1)) * 1000)) },
     ...series.map(([, label, c, line]) => ({
       label: trDisk(label), stroke: color(c), width: line === "max" ? 1.25 : 2, dash: line ? [5, 4] : undefined,
-      points: { show: false }, value: legendValue(spec.d),
+      points: { show: false }, value: legendValue(unit),
     }))];
-  const data = columns(h, series.map(([key]) => key));
-  charts[spec.id] = new uPlot(opts, data, box);
-  describe(box, t, series[0][1], data, spec.d);
+  charts[spec.id] = Object.assign(new uPlot(opts, inUnit(data, unit), box), { unit });
+  describe(box, t, series[0][1], data, spec.what, unit);
 }
 
 function daysChart(days) {
@@ -403,19 +466,19 @@ function daysChart(days) {
     return;
   }
   box.replaceChildren();
-  const { color, opts } = baseOpts(plotWidth(t));
+  const written = days.map(([, sd]) => mb(sd)), unit = chartUnit("day", [written], true);
+  const { color, opts } = baseOpts(plotWidth(t), unit);
   const ts = days.map(([day]) => new Date(day + "T12:00").getTime() / 1000);
   opts.scales = { x: { time: true, auto: false, min: ts.at(-1) - 29.5 * 86400, max: ts.at(-1) + 43200 },
                   y: { range: (u, min, max) => [0, Math.max(1, max * 1.1)] } };
   opts.axes[0].incrs = [86400, 2 * 86400, 7 * 86400];    // always whole days, the axis spans 30 of them
   opts.axes[0].values = (u, splits) => splits.map((s) => dayFmt.format(s * 1000));
   opts.series = [{ label: tr("c_day"), value: (u, s) => (s == null && !old ? tr("c_today") : dayFmt.format((s ?? ts.at(-1)) * 1000)) },
-    { label: trDisk("c_sd_mb"), stroke: color(1), fill: color(1), width: 0,
+    { label: trDisk("s_sd"), stroke: color(1), fill: color(1), width: 0,
       paths: uPlot.paths.bars({ size: [0.6, 28], radius: 0.15 }), points: { show: false },
-      value: legendValue(1) }];
-  const data = [ts, days.map(([, sd]) => mb(sd))];
-  charts["t-days"] = new uPlot(opts, data, box);
-  describe(box, t, "s_sd", data, 1);
+      value: legendValue(unit) }];
+  charts["t-days"] = new uPlot(opts, inUnit([ts, written], unit), box);
+  describe(box, t, "s_sd", [ts, written], "day", unit);
 }
 
 function drawAll() {
@@ -440,27 +503,32 @@ function appendLive(a) {
   for (const key of Object.keys(hist)) if (Array.isArray(hist[key]) && key !== "t") hist[key].push(p[key] ?? null);
   while (hist.t.length && hist.t[0] < a.t - 3600) for (const key of Object.keys(hist)) if (Array.isArray(hist[key])) hist[key].shift();
   for (const spec of CHARTS) {
-    const ch = charts[spec.id];
-    if (!ch) { lineChart(spec, hist); continue; }
-    const series = spec.series.filter(([key]) => key in hist);
-    const data = columns(hist, series.map(([key]) => key));
-    ch.setData(data);
-    describe(ch.root.parentElement, document.getElementById(spec.id), series[0][1], data, spec.d);
+    const ch = charts[spec.id], { series, data, unit } = readings(spec, hist);
+    if (ch?.unit.name !== unit.name || ch.unit.named !== unit.named) { lineChart(spec, hist); continue; }
+    ch.setData(inUnit(data, unit));
+    describe(ch.root.parentElement, document.getElementById(spec.id), series[0][1], data, spec.what, unit);
   }
 }
 
 // ---- Refresh loop --------------------------------------------------------------
+
+// The last answer, and what went wrong since
+function show() {
+  const err = failed;
+  if (api?.starting) {
+    $(".top").dataset.state = $("#summary").textContent = "";
+    $("#verdict").textContent = tr("v_starting");
+  } else if (api) render(api);
+  if (err) renderError(err);
+}
 
 async function tick() {
   clearTimeout(timer);
   try {
     api = await getJSON("api", 8);
     lastOk = Date.now();
-    if (!api.starting) render(api);
-    else {
-      $(".top").dataset.state = $("#summary").textContent = "";
-      $("#verdict").textContent = tr("v_starting");
-    }
+    failed = null;
+    show();
   } catch (err) {
     renderError(err);
     return again();      // nobody to ask for the history either: it would only put off the next try
@@ -509,7 +577,8 @@ function fillSettings() {
   dialog.querySelectorAll(".peek, .swatch").forEach((e) => (e.dataset.mode = mode));
   dialog.querySelectorAll(".peek").forEach((e) => (e.dataset.colour = s.colour));
   $("#same").textContent = ["[page]", `style = ${s.style}`, `mode = ${s.mode}`, s.colour !== "own" && `colour = ${s.colour}`,
-    s.blocks && `blocks = ${s.blocks}`].filter(Boolean).join("\n");
+    s.blocks && `blocks = ${s.blocks}`, s.temperature === "f" && "temperature = F", s.network === "bits" && "network = bits",
+    s.clock === "12" && "clock = 12"].filter(Boolean).join("\n");
 }
 opener.addEventListener("click", () => { fillSettings(); dialog.showModal(); });
 dialog.addEventListener("change", (e) => allswellSettings.set(e.target.name, e.target.value));
@@ -519,8 +588,9 @@ if (!("closedBy" in HTMLDialogElement.prototype)) dialog.addEventListener("click
   const r = dialog.getBoundingClientRect();
   if (e.target === dialog && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) dialog.close();
 });
-document.addEventListener("allswell-theme", () => {      // theme.js: the theme or the language changed
-  if (allswellSettings.get().lang !== lang) { setLang(); tick(); }
+document.addEventListener("allswell-theme", () => {      // theme.js: something was chosen
+  const s = allswellSettings.get();
+  if (["lang", "temperature", "network", "clock"].some((key) => s[key] !== chosen[key])) { setLang(); show(); }
   if (dialog.open) fillSettings();
   if (!document.body.hasAttribute("data-arrange")) drawAll();
 });

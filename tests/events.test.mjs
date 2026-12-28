@@ -12,15 +12,16 @@ const ctx = {};
 vm.runInNewContext(read("static/i18n.js"), ctx);
 const I18N = ctx.allswellI18n;
 const pick = (re) => app.match(re)[0];
-const src = [pick(/const BITS = .*;/), pick(/const bits = .*;/), pick(/const iso = .*;/), pick(/const amount = .*;/),
+const src = [pick(/const BITS = .*;/), pick(/const bits = .*;/), pick(/const iso = .*;/), pick(/const SCALES = \{[\s\S]*?\n\};/),
+             pick(/function unitOf\([\s\S]*?\n\}/), pick(/const nameOf = .*;/), pick(/const text = [\s\S]*?\n\};/), pick(/const amount = [\s\S]*?\n\};/),
              pick(/function trouble\([\s\S]*?\n\}/)].join("\n");
 
-function page(lang) {
+function page(lang, temperature = "c") {
   const dict = I18N[lang], loc = dict._locale;
   const fmt = (v) => (v == null ? "—" : new Intl.NumberFormat(loc, { maximumFractionDigits: 0 }).format(v));
   const tr = (key, vars = {}) => dict[key].replace(/\{(\w+)\}/g, (m, k) => ({ host: "Pi", ...vars })[k]);
-  const text = new Function("tr", "fmt", "uptime", "anyFmt", "listFmt", `${src}; return trouble;`)(
-    tr, fmt, (s) => `${s} s`, new Intl.NumberFormat(loc, { maximumFractionDigits: 2 }), new Intl.ListFormat(loc));
+  const text = new Function("tr", "fmt", "uptime", "anyFmt", "listFmt", "dict", "chosen", "api", `${src}; return trouble;`)(
+    tr, fmt, (s) => `${s} s`, new Intl.NumberFormat(loc, { maximumFractionDigits: 2 }), new Intl.ListFormat(loc), dict, { temperature }, {});
   return (e) => text(e).replace(/[\u2068\u2069]/g, "");
 }
 
@@ -48,6 +49,11 @@ const CASES = [
 
 test("Ukrainian words", () => {
   for (const [e, text] of CASES) assert.equal(page("uk")(e), text);
+});
+
+test("Fahrenheit, where the unit is a degree", () => {
+  const said = CASES.filter(([, text]) => text.includes("°C")).map(([e]) => page("uk", "f")(e));
+  assert.deepEqual(said, ["Температура: 177 °F", "boiler: 160,7 °F"]);
 });
 
 test("every language words every case with its name and nothing undefined", () => {

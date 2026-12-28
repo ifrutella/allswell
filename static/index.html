@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-language="{language}" data-page-style="{style}" data-page-mode="{mode}" data-page-colour="{colour}" data-page-blocks="{blocks}">
+<html lang="en" data-language="{language}" data-page-style="{style}" data-page-mode="{mode}" data-page-colour="{colour}" data-page-blocks="{blocks}" data-page-temperature="{temperature}" data-page-network="{network}" data-page-clock="{clock}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -126,6 +126,24 @@
       <label for="lang" data-i18n="lang">Language</label>
       <select id="lang" name="lang"></select>
     </div>
+    <details class="same" id="units">
+      <summary data-i18n="units">Units and time format</summary>
+      <fieldset class="choice">
+        <legend data-i18n="temp">Temperature</legend>
+        <label><input type="radio" name="temperature" value="c"> <bdi>°C</bdi></label>
+        <label><input type="radio" name="temperature" value="f"> <bdi>°F</bdi></label>
+      </fieldset>
+      <fieldset class="choice">
+        <legend data-i18n="net_speed">Network speed</legend>
+        <label><input type="radio" name="network" value="bytes"> <span data-i18n="net_bytes">bytes (MB/s)</span></label>
+        <label><input type="radio" name="network" value="bits"> <span data-i18n="net_bits">bits (Mbit/s)</span></label>
+      </fieldset>
+      <fieldset class="choice">
+        <legend data-i18n="c_time">Time</legend>
+        <label><input type="radio" name="clock" value="24"> <span id="clock-24">16:30</span></label>
+        <label><input type="radio" name="clock" value="12"> <span id="clock-12">4:30 pm</span></label>
+      </fieldset>
+    </details>
     <details class="same">
       <summary data-i18n="same">The same look on other devices</summary>
       <p data-i18n="same_note">Put these lines into /etc/allswell.conf and restart allswell. They apply in browsers where the look has not been changed.</p>

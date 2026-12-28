@@ -95,8 +95,8 @@ TEXTS = {
         "test": "allswell will send its alerts here (test)",
         "sample": "allswell has had no readings for {minutes} min, details in journalctl -u allswell",
         "sample_ok": "allswell gets readings again after {length}",
-        "temp": "CPU temperature is {v:.0f} °C, at or above {limit} °C for {minutes} min",
-        "temp_ok": "CPU temperature is back to normal, {v:.0f} °C, after {length}",
+        "temp": "CPU temperature is {v:.0f}{unit}, at or above {limit}{unit} for {minutes} min",
+        "temp_ok": "CPU temperature is back to normal, {v:.0f}{unit}, after {length}",
         "ram": "low memory: {v:.0f} MB available (limit {limit} MB) for {minutes} min",
         "ram_ok": "enough memory again, {v:.0f} MB available, after {length}",
         "mount": "disk {name} is not mounted or cannot be read",
@@ -131,8 +131,8 @@ TEXTS = {
         "test": "allswell надсилатиме тривоги сюди (перевірка)",
         "sample": "allswell уже {minutes} хв не може зняти показники, подробиці в journalctl -u allswell",
         "sample_ok": "allswell знову знімає показники, перерва {length}",
-        "temp": "температура процесора {v:.0f} °C, не нижче {limit} °C уже {minutes} хв",
-        "temp_ok": "температура процесора знову нормальна, {v:.0f} °C, перегрів тривав {length}",
+        "temp": "температура процесора {v:.0f}{unit}, не нижче {limit}{unit} уже {minutes} хв",
+        "temp_ok": "температура процесора знову нормальна, {v:.0f}{unit}, перегрів тривав {length}",
         "ram": "мало пам’яті, доступно {v:.0f} МБ (поріг {limit} МБ) уже {minutes} хв",
         "ram_ok": "пам’яті знову досить, доступно {v:.0f} МБ, бракувало {length}",
         "mount": "диск {name} не підключено або не читається",
@@ -169,6 +169,11 @@ def span(s, units):
     return " ".join([f"{n} {unit}" for n, unit in zip((d, h, m), units) if n][:2])
 
 
+def fahrenheit(c):
+    f = round(c * 1.8 + 32, 1)
+    return int(f) if f == int(f) else f
+
+
 def message(conf, kind, name="", v=None, length=None, bits=None):
     """The text about a condition with its value v (bits: those of get_throttled to name, if not all of v);
     with length (seconds), the all-clear."""
@@ -176,6 +181,11 @@ def message(conf, kind, name="", v=None, length=None, bits=None):
     c = next((c for c in conf.checks if (c["kind"], c["name"]) == (kind, name)), {})
     args = {**c, "name": name, "v": v, "limit": conf.limits.get(kind),
             "hours": RESTART_FOR // 3600, "minutes": {"sample": SAMPLE_FOR, "temp": TEMP_FOR, "ram": RAM_FOR}.get(kind, 0) // 60}
+    unit = "°C" if kind == "temp" else c.get("unit", "")
+    if unit == "°C" and conf.page["temperature"] == "f":
+        unit = "°F"
+        args.update({k: fahrenheit(args[k]) for k in ("v", "limit", "min", "max") if isinstance(args.get(k), (int, float))})
+    args["unit"] = unit and " " + unit
     if length is not None:
         key, args["length"] = kind + "_ok", span(length, words["units"])
     elif kind in ("throttled", "dip"):
@@ -183,7 +193,6 @@ def message(conf, kind, name="", v=None, length=None, bits=None):
     elif kind in ("dns", "http") and v:
         key += "_error"
     elif kind == "file" and v is not None:
-        args["unit"] = " " + c["unit"] if "unit" in c else ""
         if isinstance(v, dict):
             key, args["age"], args["max_age"] = "file_old", *(span(s, words["units"]) for s in (v["age"], c["max_age"]))
         else:
@@ -307,7 +316,8 @@ SCHEMA = {          # section, or kind of check: {option: parser of its value}
               "interface": NAME, "disk": NAME, "usb": NAME,
               "listen": listen, "hosts": several(lambda text: pattern(r"[\w.-]+", "one host name or several")(text).lower())},
     "page": {"style": one_of("term", "paper", "display", "recorder", "mono"), "mode": one_of("auto", "light", "dark"),
-             "colour": one_of("own", "green", "blue", "violet", "rose"), "blocks": several(one_of(*BLOCKS))},
+             "colour": one_of("own", "green", "blue", "violet", "rose"), "blocks": several(one_of(*BLOCKS)),
+             "temperature": lambda text: one_of("C", "F")(text.upper()).lower(), "network": one_of("bytes", "bits"), "clock": one_of("24", "12")},
     "alerts": {"temp": number(1, 120), "ram": number(1, 1000000), "disk": number(1, 100)},
     "file": {"path": visible, "max_age": age, "min": number(), "max": number(), "unit": str},
     "dns": {"server": address, "ask": pattern(r"([\w-]{1,63}\.)*[\w-]{1,63}", "a domain name")},
@@ -320,9 +330,10 @@ LIMITS = {"temp": 80, "ram": 100, "disk": 90}
 
 def load_config(path):
     """The settings: .name, .language (of the messages), .page_language (when the page has none of the browser's), .services, .mounts,
-    .interface, .disk, .usb, .listen, .hosts, .limits {temp, ram, disk}, .page {style, mode, colour, blocks: words for the page,
-    "" for its own choice} and .checks [{kind, name, ...}]; without a file (path None)
-    or a line in it, the default or None: discover() finds the rest. ConfigError says in one line what is wrong and where."""
+    .interface, .disk, .usb, .listen, .hosts, .limits {temp, ram, disk}, .page {style, mode, colour, blocks,
+    temperature, network, clock: words for the page, "" for its own choice; the temperature counts for the messages too}
+    and .checks [{kind, name, ...}]; without a file (path None) or a line in it, the default or None: discover() finds the rest.
+    ConfigError says in one line what is wrong and where."""
     ini = configparser.ConfigParser(interpolation=None, default_section="", inline_comment_prefixes=("#",))
     try:
         if path:

@@ -378,6 +378,7 @@ html:not([data-style="term"], [data-style="paper"]) #colours { display: none; }
 .same { font-size: 0.875rem; color: var(--ink-2); }
 .same summary { min-block-size: var(--target); padding-block: 0.2rem; cursor: pointer; }
 .same summary:hover { color: var(--ink); }
+#units .choice { margin-block-start: 0.75rem; }
 .same summary:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
 .same pre { margin: 0.5rem 0 0; padding: 0.5rem 0.75rem; border-radius: var(--radius); background: var(--track); color: var(--ink); font: 0.8125rem/1.5 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; -webkit-user-select: all; user-select: all; }
 
@@ -604,7 +605,7 @@ html[data-i18n="pending"] body { visibility: hidden; }
 [dir="rtl"] .u-legend { direction: rtl; }    /* the plot stays left to right, its legend reads like the page */
 .u-legend .u-marker { border-radius: 2px; margin-inline: 0 4px; }
 /* room for the widest value and for a date, so that pointing at a chart does not wrap its legend and move the page */
-.u-legend .u-value::after { content: var(--widest); display: block; block-size: 0; overflow: hidden; visibility: hidden; }
+.u-legend .u-value::after { content: var(--widest); display: block; block-size: 0; overflow: hidden; visibility: hidden; white-space: pre; }
 .tile:not(.wide) .u-legend .u-series:first-child .u-value::after { content: var(--when); }
 .u-legend .u-series:first-child .u-marker { display: none; }
 .u-legend th { font-weight: 400; }

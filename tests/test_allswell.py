@@ -590,6 +590,8 @@ class Settings(unittest.TestCase):
                 ("language = uk", "language = de", "must be en or uk"),
                 ("[alerts]", "[page]\nstyle = pink\n[alerts]", "[page] style = pink: must be term, paper, display, recorder or mono"),
                 ("[alerts]", "[page]\nblocks = cpu ram\n[alerts]", "[page] blocks = cpu ram: must be cpu, temp, "),
+                ("[alerts]", "[page]\ntemperature = K\n[alerts]", "[page] temperature = K: must be C or F"),
+                ("[alerts]", "[page]\nclock = 12h\n[alerts]", "[page] clock = 12h: must be 24 or 12"),
                 ("name = Pi", "name = <b>", "one line without"),
                 ("name = Pi", "listen = 8090", "[allswell] listen = 8090: must be a port such as :8090, or an address and a port"),
                 ("name = Pi", "listen = 127.0.0.1:80900", "must be a port such as"),
@@ -609,9 +611,14 @@ class Settings(unittest.TestCase):
             self.assertEqual((c.name, c.language, c.page_language, c.services, c.mounts, c.checks),
                              (None, "en", "", [], None, []))
             self.assertEqual(c.limits, {"temp": 80, "ram": 100, "disk": 90})
-            self.assertEqual(c.page, {"style": "", "mode": "", "colour": "", "blocks": ""})
+            self.assertEqual(c.page, dict.fromkeys(("style", "mode", "colour", "blocks", "temperature", "network", "clock"), ""))
         c = self.load("[allswell]\ninterface = wlan0\n[alerts]\ndisk = 95\n")
         self.assertEqual((c.interface, c.disk, c.limits), ("wlan0", None, {"temp": 80, "ram": 100, "disk": 95}))
+
+    def test_units(self):
+        c = self.load("[page]\ntemperature = F\nnetwork = bits\nclock = 12\n")
+        self.assertEqual([c.page[k] for k in ("temperature", "network", "clock")], ["f", "bits", "12"])
+        self.assertEqual([self.load(f"[page]\ntemperature = {t}\n").page["temperature"] for t in "Ccf"], ["c", "c", "f"])
 
     def test_the_examples(self):
         """As shipped they set nothing; with every "#" before a setting removed they are valid too."""
@@ -967,8 +974,8 @@ class Events(unittest.TestCase):
                          ["1 хв", "12 хв", "1 год", "2 год 5 хв", "8 д", "1 д 1 год", "3 д 4 год"])
 
     def test_words_of_a_value_out_of_bounds(self):
-        conf = types.SimpleNamespace(name="Pi", language="uk", limits={}, checks=[{"kind": "file", "name": "boiler", "path": "/v/b", "max_age": 60,
-                                              "min": 5, "max": 60, "unit": "°C"}])
+        conf = types.SimpleNamespace(name="Pi", language="uk", limits={}, page={"temperature": ""},
+                                     checks=[{"kind": "file", "name": "boiler", "path": "/v/b", "max_age": 60, "min": 5, "max": 60, "unit": "°C"}])
         self.assertEqual([pm.message(conf, "file", "boiler", v) for v in (61.5, 4, "err", None)],
                          ["Pi: boiler: 61.5 °C, вище 60", "Pi: boiler: 4 °C, нижче 5", "Pi: boiler: замість числа «err»",
                           "Pi: boiler: файлу /v/b немає або він не читається"])
@@ -1112,6 +1119,37 @@ class Languages(unittest.TestCase):
             "attic: updates have been waiting for a restart for 24 h"])
         for kind in ("sample", "temp", "ram", "mount", "disk", "service", "throttled", "file", "dns", "http", "restart"):
             self.assertRegex(m(kind, "X", 20.0, 7500), "^attic: .* after 2 h 5 min$")
+
+
+class Fahrenheit(unittest.TestCase):
+    """temperature = F: the settings file keeps its limits in °C, the messages give °F."""
+
+    def conf(self, language="en", **check):
+        c = pm.load_config(None)
+        c.name, c.language, c.page["temperature"] = "attic", language, "f"
+        c.checks = [{"kind": "file", "name": "boiler", "path": "/v/b", "max_age": 5400, "min": 5, "max": 60, "unit": "°C", **check}]
+        return c
+
+    def test_the_processor(self):
+        c = self.conf()
+        self.assertEqual(pm.message(c, "temp", v=80), "attic: CPU temperature is 176 °F, at or above 176 °F for 5 min")
+        self.assertEqual(pm.message(c, "temp", v=50.0, length=600), "attic: CPU temperature is back to normal, 122 °F, after 10 min")
+        c.limits["temp"] = 75.5
+        self.assertEqual(pm.message(c, "temp", v=81.2), "attic: CPU temperature is 178 °F, at or above 167.9 °F for 5 min")
+        self.assertEqual(pm.message(self.conf("uk"), "temp", v=80), "attic: температура процесора 176 °F, не нижче 176 °F уже 5 хв")
+        self.assertEqual(pm.message(self.conf("uk"), "temp", v=50, length=600), "attic: температура процесора знову нормальна, 122 °F, перегрів тривав 10 хв")
+
+    def test_a_check_of_ones_own_in_celsius(self):
+        c = self.conf()
+        self.assertEqual([pm.message(c, "file", "boiler", v) for v in (61.5, 65.8, 4, "err", {"age": 9000}, None)], [
+            "attic: boiler: 142.7 °F, above 140", "attic: boiler: 150.4 °F, above 140", "attic: boiler: 39.2 °F, below 41", "attic: boiler: “err” instead of a number",
+            "attic: boiler has not been updated for 2 h 30 min, the limit is 1 h 30 min", "attic: boiler: file /v/b is missing or cannot be read"])
+        self.assertEqual(pm.message(self.conf("uk"), "file", "boiler", 61.5), "attic: boiler: 142.7 °F, вище 140")
+
+    def test_other_numbers_stay(self):
+        self.assertEqual(pm.message(self.conf(unit="%"), "file", "boiler", 61.5), "attic: boiler: 61.5 %, above 60")
+        self.assertEqual(pm.message(self.conf(), "ram", v=50), "attic: low memory: 50 MB available (limit 100 MB) for 5 min")
+        self.assertEqual(pm.message(self.conf(), "disk", "/", 95.0), "attic: disk / is 95 % full (limit 90 %)")
 
 
 class Discovery(unittest.TestCase):
@@ -1395,17 +1433,18 @@ class HttpTest(unittest.TestCase):
         self.assertNotIn("{", body)
 
     def test_look_of_the_page(self):
-        conf = types.SimpleNamespace(**{**vars(CONF), "page": {"style": "mono", "mode": "", "colour": "own", "blocks": "temp cpu"}})
+        conf = types.SimpleNamespace(**{**vars(CONF), "page": {"style": "mono", "mode": "", "colour": "own", "blocks": "temp cpu",
+                                                                 "temperature": "f", "network": "bits", "clock": "12"}})
         self.mon.conf = conf
         http = pm.Http("127.0.0.1:0", self.mon, os.path.join(HERE, "..", "static"), self.sel)
         self.addCleanup(http.sock.close)
-        self.assertIn('data-page-style="mono" data-page-mode="" data-page-colour="own" data-page-blocks="temp cpu"',
-                      http.static["/"][1].decode())
+        self.assertIn('data-page-style="mono" data-page-mode="" data-page-colour="own" data-page-blocks="temp cpu" '
+                      'data-page-temperature="f" data-page-network="bits" data-page-clock="12"', http.static["/"][1].decode())
 
     def test_the_settings_and_the_page_have_the_same_choices(self):
         page = {name: self.http.static[path][1].decode() for name, path in (("index.html", "/"), ("theme.js", "/theme.js"))}
         self.assertEqual(tuple(re.findall(r'<article class="tile[^"]*" id="t-(\w+)"', page["index.html"])), pm.BLOCKS)
-        for key in ("style", "mode", "colour"):
+        for key in ("style", "mode", "colour", "temperature", "network", "clock"):
             words = re.findall(r"\w+", re.search(key + r": \[(.*?)\]", page["theme.js"])[1])
             self.assertEqual(re.findall(f'name="{key}" value="(\\w+)"', page["index.html"]), words)
             for word in words:

@@ -127,6 +127,7 @@ allswell opens this address every 5 minutes. When that stops, the service sends 
 - "Arrange blocks" in the same dialog lets you drag the charts into another order and hide the ones you don't need. If the temperature or the memory is hidden, it comes back while there is an alert about it.
 - Each browser remembers its own look. To get the same one everywhere, copy the lines at the bottom of the dialog into `/etc/allswell.conf`.
 - The page has 12 languages: English, Ukrainian, Chinese, Hindi, Spanish, Arabic, French, Bengali, Portuguese, Russian, Indonesian and German. It opens in the language of your browser, and you can choose another one in the same dialog.
+- "Units and time format" in that dialog switches to °F, to network speed in bits, or to a 12-hour clock. Your choice applies to the page in that browser. To get °F in the alerts as well, add `temperature = F` under `[page]` in `/etc/allswell.conf`. The limits in that file stay in °C.
 - To spare the SD card, the history stays in memory and is saved once an hour, to a file of less than 100 KB. A power cut can cost you up to an hour of charts.
 - The same readings are available as JSON at `/api` and `/api/history?range=24h` (or `1h`, `7d`, `30d`).
 - The machine and the numbers in the pictures are made up.
