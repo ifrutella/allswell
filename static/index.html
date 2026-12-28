@@ -45,7 +45,7 @@
   </section>
 
   <section id="arrange" aria-label="Arrange blocks" data-i18n-label="arrange" hidden>
-    <p data-i18n="arr_hint">Drag a block to its new place. Or select it and use the arrows.</p>
+    <p data-i18n="arr_hint">Drag a block to a new place, or select it and use the arrows.</p>
     <div class="row">
       <button type="button" class="text-button" id="arrange-reset" data-i18n="reset">Reset</button>
       <button type="button" class="text-button" id="arrange-done" data-i18n="done">Done</button>
@@ -96,7 +96,7 @@
 
   <footer><p id="updated"></p><a id="version" href="https://github.com/ifrutella/allswell/releases" rel="noreferrer">allswell</a></footer>
 </main>
-<dialog id="settings" aria-labelledby="settings-title">
+<dialog id="settings" closedby="any" aria-labelledby="settings-title">
   <h2 id="settings-title" data-i18n="settings">Settings</h2>
   <form method="dialog">
     <fieldset class="choice looks">
@@ -132,7 +132,7 @@
       <pre id="same" dir="ltr"></pre>
     </details>
     <div class="row">
-      <button type="button" class="text-button" id="reset" data-i18n="reset">Reset</button>
+      <button type="button" class="text-button" id="reset" data-i18n="plain">Default look</button>
       <button class="text-button" data-i18n="done">Done</button>
     </div>
   </form>

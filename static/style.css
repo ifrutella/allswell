@@ -267,6 +267,7 @@ main {
 .top[data-state="bad"] #verdict { color: var(--bad); }
 #summary { margin-block-start: 0.5rem; color: var(--ink-2); font-size: 1.0625rem; text-wrap: pretty; }
 #summary .line { display: block; }
+.top:is([data-state="warn"], [data-state="bad"]) #summary { color: var(--ink); }
 #summary b { color: var(--ink); font-weight: var(--label-weight); font-variant-numeric: tabular-nums; }
 [data-style="term"] #summary b { color: var(--value); }
 #notes:not(:empty) { margin-block-start: 0.5rem; }
@@ -321,7 +322,7 @@ main {
 /* ---- Settings dialog ---------------------------------------------------------------- */
 #settings {
   inline-size: min(26rem, calc(100vw - 2rem));
-  padding: 1.25rem 1.5rem 1.5rem;
+  padding: 1.25rem 1.5rem 0;
   border: var(--border);
   border-radius: calc(var(--radius) + 4px);
   background: var(--panel);
@@ -370,9 +371,10 @@ main {
 .peek svg { display: block; inline-size: 100%; block-size: 1rem; fill: none; stroke: var(--series-1); stroke-width: 1.5; }
 .swatch { inline-size: 0.8em; block-size: 0.8em; margin-inline-end: 0.45em; border-radius: 50%; background: var(--a); box-shadow: 0 0 0 2px var(--panel); }
 html:not([data-style="term"], [data-style="paper"]) #colours { display: none; }
-#settings { max-block-size: calc(100dvh - 2rem); overflow: auto; }
+#settings { max-block-size: calc(100dvh - 2rem); overflow: auto; scroll-padding-block-end: 8.5rem; }
 #open-arrange { justify-self: start; }
 .row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem; }
+#settings .row { position: sticky; inset-block-end: 0; margin-inline: -1.5rem; padding: 0.75rem 1.5rem 1rem; border-block-start: var(--border); background: var(--panel); }
 .same { font-size: 0.875rem; color: var(--ink-2); }
 .same summary { min-block-size: var(--target); padding-block: 0.2rem; cursor: pointer; }
 .same summary:hover { color: var(--ink); }
@@ -395,17 +397,19 @@ html[data-i18n="pending"] body { visibility: hidden; }
 #s-power[data-state="warn"] .state { color: var(--warn); }
 #s-power[data-state="bad"] .state { color: var(--bad); }
 .disks li { margin-block-start: 0.35rem; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
-.disks .line { display: flex; justify-content: space-between; gap: 1rem; }
-.disks .line span:last-child { color: var(--ink-2); }
+.disks .line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; }
+.disks .line span { min-inline-size: 0; overflow-wrap: anywhere; }
+.disks .line span + span { color: var(--ink-2); }
 .disks .bar { block-size: 5px; margin-block-start: 0.25rem; background: var(--track); border-radius: 3px; overflow: hidden; }
 .disks .bar span { display: block; block-size: 100%; background: var(--series-1); border-radius: 3px; }
 .disks li[data-state="bad"] .bar span { background: var(--bad); }
+.disks li[data-state="bad"] .line span:first-child { color: var(--bad); font-weight: var(--label-weight); }
 .services { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; margin-block-start: 0.35rem; font-size: 0.875rem; }
-.services li::before { content: "●"; margin-inline-end: 0.35rem; color: var(--good); font-size: 0.7em; vertical-align: 0.15em; }
+.services li::before, .disks li[data-state="bad"] .line span:first-child::before { content: "●"; margin-inline-end: 0.35rem; color: var(--good); font-size: 0.7em; vertical-align: 0.15em; }
 .services li[data-state="none"] { color: var(--ink-2); }
 .services li[data-state="none"]::before { color: var(--ink-2); }
 .services li[data-state="bad"] { color: var(--bad); font-weight: var(--label-weight); }
-.services li[data-state="bad"]::before { content: "○"; color: var(--bad); }
+.services li[data-state="bad"]::before, .disks li[data-state="bad"] .line span:first-child::before { content: "○"; color: var(--bad); }
 
 /* ---- Tiles: a reading with its chart ------------------------------------------------- */
 .panel { display: grid; grid-template-columns: 1fr; gap: var(--gap); }
@@ -432,7 +436,7 @@ html[data-i18n="pending"] body { visibility: hidden; }
 [data-style="term"] .tile h2::before { content: "┤ "; color: var(--rule); }
 [data-style="term"] .tile h2::after { content: " ├"; color: var(--rule); }
 .tile[data-state="warn"] { border-color: var(--warn); }
-.tile[data-state="bad"] { border-color: var(--bad); }
+.tile[data-state="bad"] { border-color: var(--bad); --value: var(--bad); }
 .badge { font-size: 0.8125rem; font-weight: var(--label-weight); white-space: nowrap; }
 .tile[data-state="warn"] .badge { color: var(--warn); }
 .tile[data-state="bad"] .badge { color: var(--bad); }
@@ -455,6 +459,11 @@ html[data-i18n="pending"] body { visibility: hidden; }
 .plot { margin-block-start: var(--plot-gap); min-block-size: 140px; border-radius: 6px; }
 .plot:empty { background: var(--track); }
 .plot .empty { padding: 3rem 0.5rem; color: var(--ink-2); font-size: 0.875rem; text-align: center; }
+
+/* ---- Old readings (app.js: setOld): what was fine is grey, what was wrong keeps its colour ---- */
+[data-old] .tile:not([data-state="bad"]) { --value: var(--ink-2); --note: var(--ink-2); }
+[data-old] .cell .state, [data-old] .services li:not([data-state="bad"])::before { color: var(--ink-2); }
+[data-old] .disks li:not([data-state="bad"]) .bar span { background: var(--ink-2); }
 
 /* ---- Events: when, what, how long; on a phone the text goes under the time and the length ---- */
 .events { margin-block-start: 0.5rem; font-size: 0.875rem; font-variant-numeric: tabular-nums; }
@@ -593,10 +602,15 @@ html[data-i18n="pending"] body { visibility: hidden; }
 .uplot { font-family: var(--text); }
 .u-legend { font-size: 0.8125rem; color: var(--ink-2); text-align: start; margin-block-start: 0.125rem; }
 [dir="rtl"] .u-legend { direction: rtl; }    /* the plot stays left to right, its legend reads like the page */
-.u-legend .u-marker { border-radius: 2px; }
+.u-legend .u-marker { border-radius: 2px; margin-inline: 0 4px; }
+/* room for the widest value and for a date, so that pointing at a chart does not wrap its legend and move the page */
+.u-legend .u-value::after { content: var(--widest); display: block; block-size: 0; overflow: hidden; visibility: hidden; }
+.tile:not(.wide) .u-legend .u-series:first-child .u-value::after { content: var(--when); }
+.u-legend .u-series:first-child .u-marker { display: none; }
 .u-legend th { font-weight: 400; }
 .u-legend td { font-variant-numeric: tabular-nums; color: var(--ink); }
-.u-legend .u-series { padding: 0 0.5rem 0 0; }
+.u-legend .u-series { margin: 0; padding: 0; }
+.u-legend .u-series:not(:last-child) { padding-inline-end: 0.75rem; }
 .u-legend .u-series > * { padding: 2px 3px 2px 0; }
 
 footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1.5rem; padding-block-start: 1rem; font-size: 0.875rem; color: var(--ink-2); }

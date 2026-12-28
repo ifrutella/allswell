@@ -1,5 +1,16 @@
 # Changes
 
+## Unreleased
+
+- When the server is off, the page says so within 20 seconds. Before, it could go on showing "All good" for more than a minute.
+- Without fresh data the page no longer looks live: the dots turn grey, and the charts show the time of the last reading.
+- A missing or full disk is marked as clearly as a service that is down, and so is the number that caused an alert.
+- Long disk names wrap instead of running into the next column.
+- In the settings, "Done" is always in sight on a phone, and a tap outside closes them. "Default look" (it was "Reset") keeps your language and the order of the blocks.
+- The charts always cover the whole period you chose, even if allswell has been running for less.
+- Pointing at a chart no longer makes the page jump.
+- Clearer wording for the power status, a lost connection and out-of-date data, in all 12 languages.
+
 ## 1.0.0
 
 The first numbered version. If you installed allswell from git before, you can install the package over it: your settings and the history stay.
