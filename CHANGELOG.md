@@ -2,17 +2,18 @@
 
 ## 1.0.1
 
-This version changes only the page. The checks, the messages and your settings file stay as they were.
+This version only changes the page. The checks and the messages work as before, and you don't need to change your settings file.
 
 - When the server is off, the page says so within 20 seconds. Before, it could go on showing "All good" for more than a minute.
-- Without fresh data the page no longer looks live: the dots turn grey, and the charts show the time of the last reading.
-- A missing or full disk is marked as clearly as a service that is down, and so is the number that caused an alert.
+- When the data is old, the dots turn grey and the charts show the time of the last reading.
+- A missing or full disk now stands out like a service that is down. So does the number that caused an alert.
 - Long disk names wrap instead of running into the next column.
-- In the settings, "Done" is always in sight on a phone, and a tap outside closes them. "Default look" (it was "Reset") keeps your language and the order of the blocks.
-- The charts always cover the whole period you chose, even if allswell has been running for less.
+- On a phone, "Done" in the settings is always in sight. You can also close the settings by tapping outside them.
+- "Reset" in the settings is now "Default look". It keeps your language and the order of the blocks.
+- The charts always cover the whole period you chose, even if allswell hasn't been running that long.
 - Pointing at a chart no longer makes the page jump.
-- The page opens in the language of your browser. Before, `language` in the settings file, which is for the messages, decided for the page too. You can still choose another language on the page.
-- Clearer wording for the power status, a lost connection and out-of-date data, in all 12 languages.
+- The page opens in your browser's language. Until now, `language` in the settings file overrode it. The page now uses that line only when it doesn't have your browser's language. You can still choose another one in the settings.
+- The texts about power, a lost connection and out-of-date data are clearer in all 12 languages.
 
 ## 1.0.0
 
