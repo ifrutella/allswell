@@ -1,0 +1,16 @@
+#demo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 1.5rem;
+  max-inline-size: 84rem;
+  margin-inline: auto;
+  padding: 0.5rem clamp(0.75rem, 3vw, 2rem);
+  border-block-end: 1px solid var(--rule);
+  color: var(--ink);
+  font-size: 0.875rem;
+}
+#demo p { display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
+#demo a { display: inline-flex; align-items: center; min-block-size: var(--target); color: inherit; }
+#demo a:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
