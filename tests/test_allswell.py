@@ -1436,7 +1436,7 @@ class HttpTest(unittest.TestCase):
         self.assertIn(b"hosts = pi.example.com.evil.example", body)
         self.assertEqual(h["Content-Type"], "text/plain; charset=utf-8")
         self.assertNotIn(b"<", self.get("GET /api HTTP/1.1", "Host: <b>.x", peer=lan)[2])
-        for host in ("192.168.1.77:8090", "192.168.1.77", "[fd00::7]:8090", "pi", "PI:8090", "pi.local", "pi.lan.", "nas.home.arpa", "pi.fritz.box",
+        for host in ("192.168.1.50:8090", "192.168.1.50", "[fd00::7]:8090", "pi", "PI:8090", "pi.local", "pi.lan.", "nas.home.arpa", "pi.fritz.box",
                      "x.internal", "x.localhost", "Pi.Example.com", "pi.example.com:443"):
             self.assertEqual(self.get("GET /api HTTP/1.1", "Host: " + host, peer=lan)[0], 200, host)
         self.assertEqual(self.get("GET /api HTTP/1.1", peer=lan)[0], 200)                 # HTTP/1.0 has no Host, a browser always sends one
