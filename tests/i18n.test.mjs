@@ -46,6 +46,15 @@ test("every key the page asks for exists, and every key is used", () => {
     assert.ok(asked.includes(k) || app.includes(`"${k}"`) || app.includes(`dict.${k}`), `unused key ${k}`);
 });
 
+test("the banner of the demo is written in every language", () => {
+  const demo = readFileSync(new URL("../demo/demo.js", import.meta.url), "utf8");
+  const words = vm.runInNewContext("(" + demo.match(/const WORDS = (\{[\s\S]*?\n  \});/)[1] + ")");
+  assert.deepEqual(Object.keys(words), Object.keys(I18N));
+  for (const [code, list] of Object.entries(words)) assert.ok(list.length === 4 && list.every(Boolean), code);
+  const html = readFileSync(new URL("../demo/banner.html", import.meta.url), "utf8");
+  for (const i of [0, 1, 3]) assert.ok(html.includes(`>${words.en[i]}<`), `banner.html does not say "${words.en[i]}"`);
+});
+
 test("the page opens in the language of the settings, else of the browser, else in English", () => {
   const opens = (setting, browser, chosen = null, page = {}) => {
     const root = { dataset: { language: setting, ...page } };

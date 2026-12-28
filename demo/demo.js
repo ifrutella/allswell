@@ -20,8 +20,8 @@
   function sample(t, step) {
     const roll = dice(t / 10), d = new Date(t * 1000), hour = d.getHours() + d.getMinutes() / 60;
     const bell = (width) => width * Math.sqrt(-2 * Math.log(1 - roll())) * Math.cos(2 * Math.PI * roll());
-    const rare = (mean) => -mean * Math.log(1 - roll());
-    const calm = (10 / step) ** 0.4, day = Math.sin(((hour - 9) / 24) * 2 * Math.PI);
+    const calm = (10 / step) ** 0.4;      // an average over a longer step strays less from the mean
+    const rare = (mean) => mean * (1 - calm - calm * Math.log(1 - roll())), day = Math.sin(((hour - 9) / 24) * 2 * Math.PI);
     const backup = hour > 4.4 && hour < 4.9 ? 1 : 0;
     const cpu = Math.max(0.6, 4 + 3 * day + bell(1.6) * calm + (roll() < 0.04 ? 5 + 20 * roll() : 0) * calm + 38 * backup);
     const temp = 47 + 3 * day + 0.16 * cpu + bell(0.5) * calm, mem = 612 + 35 * day + 60 * backup + bell(5);
@@ -72,5 +72,29 @@
     const u = new URL(url, location.href);
     return new Response(JSON.stringify(u.pathname.endsWith("/api/history") ? history(u.searchParams.get("range")) : current()));
   };
-  if (ALERT) Object.assign(document.querySelector("#demo-case"), { href: "./", textContent: "See it when all is well" });
+  // The banner, in the language of the page: what allswell is, a link to the other case, a link to the instructions
+  const WORDS = {
+    uk: ["allswell стежить за невеликим домашнім сервером і пише вам, коли щось ламається. Це демо, числа вигадані.", "Показати збій", "Показати без збоїв", "Встановити"],
+    en: ["allswell watches a small home server and messages you when something breaks. This is a demo with made-up numbers.", "See a failure", "See all good", "Install"],
+    zh: ["allswell 监控一台小型家用服务器，出问题时会给您发消息。这是演示，数字均为虚构。", "查看故障示例", "查看正常状态", "安装"],
+    hi: ["allswell घर के छोटे सर्वर पर नज़र रखता है और कुछ बिगड़ने पर आपको संदेश भेजता है। यह डेमो है, आँकड़े काल्पनिक हैं।", "खराबी देखें", "सब ठीक देखें", "इंस्टॉल करें"],
+    es: ["allswell vigila un pequeño servidor doméstico y te avisa con un mensaje cuando algo falla. Esto es una demo con datos inventados.", "Ver un fallo", "Ver sin fallos", "Instalar"],
+    ar: ["يراقب allswell خادمًا منزليًا صغيرًا ويرسل إليك رسالة عندما يتعطل شيء. هذا عرض تجريبي بأرقام مختلقة.", "عرض عطل", "عرض الوضع السليم", "التثبيت"],
+    fr: ["allswell surveille un petit serveur à la maison et vous envoie un message quand quelque chose tombe en panne. Ceci est une démo, les chiffres sont inventés.", "Voir une panne", "Voir sans panne", "Installer"],
+    bn: ["allswell বাড়ির ছোট সার্ভারের ওপর নজর রাখে এবং কিছু বিগড়ালে আপনাকে বার্তা পাঠায়। এটি একটি ডেমো, সংখ্যাগুলো কাল্পনিক।", "ত্রুটি দেখুন", "সব ঠিক দেখুন", "ইনস্টল করুন"],
+    pt: ["O allswell vigia um pequeno servidor doméstico e manda uma mensagem quando algo falha. Esta é uma demonstração com números inventados.", "Ver uma falha", "Ver sem falhas", "Instalar"],
+    ru: ["allswell следит за небольшим домашним сервером и пишет вам, когда что-то ломается. Это демо, числа выдуманы.", "Показать сбой", "Показать без сбоев", "Установить"],
+    id: ["allswell memantau server kecil di rumah dan mengirimi Anda pesan saat ada yang rusak. Ini demo, angkanya rekaan.", "Lihat gangguan", "Lihat saat normal", "Pasang"],
+    de: ["allswell überwacht einen kleinen Server zu Hause und schickt Ihnen eine Nachricht, wenn etwas ausfällt. Dies ist eine Demo mit erfundenen Zahlen.", "Störung ansehen", "Ohne Störung ansehen", "Installieren"],
+  };
+  const link = document.querySelector("#demo-case");
+  if (ALERT) link.href = "./";
+  const banner = () => {
+    const [what, failure, fine, install] = WORDS[allswellSettings.get().lang];
+    document.querySelector("#demo-what").textContent = what;
+    link.textContent = ALERT ? fine : failure;
+    document.querySelector("#demo-install").textContent = install;
+  };
+  document.addEventListener("allswell-theme", banner);
+  banner();
 })();

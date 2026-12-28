@@ -13,9 +13,9 @@ python3 - static/index.html demo/head.html demo/banner.html > "$OUT/index.html" 
 import re, sys
 page, head, banner = (open(p, encoding="utf-8").read() for p in sys.argv[1:])
 page = re.sub(r"\{(\w+)\}", lambda m: "attic" if m[1] == "host" else "", page)
-for mark, text in (("<title>attic</title>\n", head), ("<body>\n", banner)):
+for mark, text in (("<html ", '<html data-host="attic" '), ("<title>attic</title>\n", "<title>allswell demo</title>\n" + head), ("<body>\n", "<body>\n" + banner)):
     assert page.count(mark) == 1, mark
-    page = page.replace(mark, mark + text)
+    page = page.replace(mark, text)
 sys.stdout.reconfigure(encoding="utf-8")
 print(page, end="")
 X
