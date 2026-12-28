@@ -8,7 +8,8 @@
 #name = attic
 # language of the messages: en or uk (default: en). The page has 12 languages of its own
 #language = en
-# systemd services that must be running, without .service (default: none)
+# systemd services that must be running, without .service (default: none). One that only its socket starts is fine
+# while the socket waits; on Debian 11 (systemd 247) it counts as down until somebody connects
 #services = ssh nginx
 # mount points: free space, and an alert when one is not mounted. By default / and the drives mounted
 # when allswell starts; name a drive here to be told that it was missing at the start too
